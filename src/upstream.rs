@@ -17,9 +17,8 @@ pub struct UpstreamClient {
 impl UpstreamClient {
     /// Spawn the downstream MCP process and perform the `initialize` handshake.
     pub fn connect(cfg: UpstreamConfig) -> Result<Self, String> {
-        let mut cmd = Command::new(&cfg.command);
-        cmd.args(&cfg.args)
-            .stdin(Stdio::piped())
+        let mut cmd = build_command(&cfg);
+        cmd.stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
         for (k, v) in &cfg.env {
@@ -129,4 +128,22 @@ impl Drop for UpstreamClient {
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
+}
+
+/// Resolve Windows batch shims (`npx`, `npm`, `pnpm`, `yarn`, `uvx`) safely via `cmd /C`.
+fn build_command(cfg: &UpstreamConfig) -> Command {
+    if cfg!(windows) {
+        let lower = cfg.command.to_ascii_lowercase();
+        let needs_cmd = matches!(lower.as_str(), "npx" | "npm" | "pnpm" | "yarn")
+            || lower.ends_with(".cmd")
+            || lower.ends_with(".bat");
+        if needs_cmd {
+            let mut cmd = Command::new("cmd");
+            cmd.arg("/C").arg(&cfg.command).args(&cfg.args);
+            return cmd;
+        }
+    }
+    let mut cmd = Command::new(&cfg.command);
+    cmd.args(&cfg.args);
+    cmd
 }

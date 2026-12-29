@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 265" width="880" height="265" role="img" aria-label="MCPDiet animated terminal benchmark demo">
+  <defs>
+    <style>
+      .mono { font: 500 14px ui-monospace, SFMono-Regular, Consolas, 'Liberation Mono', monospace; }
+      .prompt { fill: #22d3ee; font-weight: 700; }
+      .cmd { fill: #f8fafc; }
+      .dim { fill: #94a3b8; }
+      .ok { fill: #34d399; font-weight: 700; }
+      .warn { fill: #fca5a5; }
+      .hi { fill: #fde68a; font-weight: 700; }
+      .l1 { opacity: 0; animation: show 0.25s ease forwards 0.2s; }
+      .l2 { opacity: 0; animation: show 0.25s ease forwards 0.9s; }
+      .l3 { opacity: 0; animation: show 0.25s ease forwards 1.5s; }
+      .l4 { opacity: 0; animation: show 0.25s ease forwards 2.1s; }
+      .l5 { opacity: 0; animation: show 0.25s ease forwards 2.6s; }
+      .l6 { opacity: 0; animation: show 0.25s ease forwards 3.1s; }
+      .l7 { opacity: 0; animation: show 0.25s ease forwards 3.6s; }
+      .cursor { animation: blink 1s step-end infinite; fill: #22d3ee; }
+      @keyframes show { to { opacity: 1; } }
+      @keyframes blink { 0%, 50% { opacity: 1; } 51%, 100% { opacity: 0; } }
+    </style>
+  </defs>
+  <rect width="880" height="265" rx="14" fill="#0b1120" stroke="#334155"/>
+  <rect width="880" height="36" rx="14" fill="#1e293b"/>
+  <rect y="20" width="880" height="16" fill="#1e293b"/>
+  <circle cx="22" cy="18" r="6" fill="#ef4444"/>
+  <circle cx="42" cy="18" r="6" fill="#f59e0b"/>
+  <circle cx="62" cy="18" r="6" fill="#22c55e"/>
+  <text x="440" y="23" text-anchor="middle" class="mono dim">mcpdiet — live benchmark</text>
+
+  <g transform="translate(26, 68)" class="mono">
+    <text class="l1" y="0"><tspan class="prompt">$ </tspan><tspan class="cmd">mcpdiet import ~/.gemini/config/mcp_config.json --out mcpdiet.json</tspan></text>
+    <text class="l2" y="28"><tspan class="ok">Imported 2 server(s)</tspan><tspan class="dim"> into mcpdiet.json (skipped 0 self-entry).</tspan></text>
+    <text class="l3" y="62"><tspan class="prompt">$ </tspan><tspan class="cmd">mcpdiet bench mcpdiet.json</tspan></text>
+    <text class="l4" y="90"><tspan class="dim">  Upstream tools indexed : </tspan><tspan class="cmd">92</tspan></text>
+    <text class="l5" y="114"><tspan class="dim">  Raw schema payload     : </tspan><tspan class="warn">14062 bytes (~3516 tokens)</tspan></text>
+    <text class="l6" y="138"><tspan class="dim">  MCPDiet meta-tools (3) : </tspan><tspan class="ok">726 bytes (~182 tokens)</tspan></text>
+    <text class="l7" y="166"><tspan class="dim">  Turn-1 savings         : </tspan><tspan class="hi">~3334 tokens (94.8%)</tspan></text>
+    <rect class="cursor" x="2" y="176" width="9" height="16" rx="1"/>
+  </g>
+</svg>

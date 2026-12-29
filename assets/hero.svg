@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 300" width="960" height="300" role="img" aria-label="MCPDiet — Put every MCP server on a Turn-1 token diet">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#070b14"/>
+      <stop offset="55%" stop-color="#0f172a"/>
+      <stop offset="100%" stop-color="#09111f"/>
+    </linearGradient>
+    <linearGradient id="glow" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#22d3ee"/>
+      <stop offset="50%" stop-color="#34d399"/>
+      <stop offset="100%" stop-color="#818cf8"/>
+    </linearGradient>
+    <linearGradient id="badBar" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#ef4444"/>
+      <stop offset="100%" stop-color="#f97316"/>
+    </linearGradient>
+    <linearGradient id="goodBar" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#10b981"/>
+      <stop offset="100%" stop-color="#22d3ee"/>
+    </linearGradient>
+    <style>
+      .title { font: 800 54px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; fill: url(#glow); letter-spacing: -1px; }
+      .sub { font: 500 18px -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; fill: #cbd5e1; }
+      .lbl { font: 600 13px ui-monospace, SFMono-Regular, Consolas, monospace; fill: #94a3b8; }
+      .valBad { font: 700 14px ui-monospace, SFMono-Regular, Consolas, monospace; fill: #fca5a5; }
+      .valGood { font: 700 14px ui-monospace, SFMono-Regular, Consolas, monospace; fill: #6ee7b7; }
+      .pill { font: 700 13px ui-monospace, SFMono-Regular, Consolas, monospace; fill: #ecfdf5; }
+      .barRaw { animation: growRaw 1.2s ease-out forwards; transform-origin: 0 0; }
+      .barDiet { animation: growDiet 1.2s ease-out forwards; transform-origin: 0 0; }
+      .pulse { animation: pulseGlow 3s ease-in-out infinite; }
+      .orb { animation: floatOrb 6s ease-in-out infinite; }
+      @keyframes growRaw { from { width: 0px; } to { width: 610px; } }
+      @keyframes growDiet { from { width: 0px; } to { width: 32px; } }
+      @keyframes pulseGlow { 0%, 100% { opacity: 0.85; } 50% { opacity: 1; } }
+      @keyframes floatOrb { 0%, 100% { transform: translateY(0px); } 50% { transform: translateY(-10px); } }
+    </style>
+  </defs>
+
+  <rect width="960" height="300" rx="18" fill="url(#bg)"/>
+  <circle class="orb" cx="840" cy="70" r="95" fill="#22d3ee" opacity="0.09"/>
+  <circle class="orb" cx="120" cy="250" r="110" fill="#10b981" opacity="0.08"/>
+  <rect x="1" y="1" width="958" height="298" rx="17" fill="none" stroke="#334155" stroke-opacity="0.65"/>
+
+  <text x="52" y="92" class="title pulse">MCPDiet</text>
+  <rect x="292" y="54" width="128" height="28" rx="14" fill="#064e3b" stroke="#10b981" stroke-opacity="0.7"/>
+  <text x="356" y="73" text-anchor="middle" class="pill">-94.8% TOKENS</text>
+  <text x="52" y="128" class="sub">Zero-dependency Rust stdio MCP proxy · 92 tools compressed into 3 meta-tools</text>
+
+  <!-- Before bar -->
+  <text x="52" y="178" class="lbl">BEFORE  (92 raw MCP tool schemas on Turn 1)</text>
+  <rect x="52" y="190" width="610" height="18" rx="9" fill="#1e293b"/>
+  <rect class="barRaw" x="52" y="190" width="610" height="18" rx="9" fill="url(#badBar)"/>
+  <text x="678" y="204" class="valBad">14,062 B  (~3,516 tok)</text>
+
+  <!-- After bar -->
+  <text x="52" y="236" class="lbl">AFTER   (MCPDiet: search · schema · call)</text>
+  <rect x="52" y="248" width="610" height="18" rx="9" fill="#1e293b"/>
+  <rect class="barDiet" x="52" y="248" width="32" height="18" rx="9" fill="url(#goodBar)"/>
+  <text x="98" y="262" class="valGood">726 B  (~182 tok)  ·  411 KB binary  ·  0 deps</text>
+</svg>

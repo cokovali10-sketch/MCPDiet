@@ -132,14 +132,15 @@ impl DietProxy {
                 ok_text_response(id_str, &text)
             }
             "mcpdiet_schema" => {
-                let server = args
+                let raw_server = args
                     .and_then(|a| a.get("server"))
                     .and_then(JsonValue::as_str)
                     .unwrap_or("");
-                let tool = args
+                let raw_tool = args
                     .and_then(|a| a.get("tool"))
                     .and_then(JsonValue::as_str)
                     .unwrap_or("");
+                let (server, tool) = split_qualified(raw_server, raw_tool);
                 match self.index.get_tool(server, tool) {
                     Some(t) => ok_text_response(
                         id_str,
@@ -158,25 +159,41 @@ impl DietProxy {
                 }
             }
             "mcpdiet_call" => {
-                let server = args
+                let raw_server = args
                     .and_then(|a| a.get("server"))
                     .and_then(JsonValue::as_str)
                     .unwrap_or("");
-                let tool = args
+                let raw_tool = args
                     .and_then(|a| a.get("tool"))
                     .and_then(JsonValue::as_str)
                     .unwrap_or("");
+                let (server, tool) = split_qualified(raw_server, raw_tool);
                 let tool_args = args
                     .and_then(|a| a.get("arguments"))
                     .map(JsonValue::to_json)
                     .unwrap_or_else(|| "{}".to_string());
                 match self.clients.get_mut(server) {
                     Some(client) => match client.call_tool(tool, &tool_args) {
-                        Ok(res) => format!(
-                            "{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{}}}",
-                            id_str,
-                            res.to_json()
-                        ),
+                        Ok(res) => {
+                            let serialized = res.to_json();
+                            if serialized.len() > MAX_RESPONSE_BYTES {
+                                let preview: String =
+                                    serialized.chars().take(MAX_RESPONSE_BYTES).collect();
+                                ok_text_response(
+                                    id_str,
+                                    &format!(
+                                        "{}\n[mcpdiet truncated response from {} bytes to protect context window]",
+                                        preview,
+                                        serialized.len()
+                                    ),
+                                )
+                            } else {
+                                format!(
+                                    "{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{}}}",
+                                    id_str, serialized
+                                )
+                            }
+                        }
                         Err(e) => err_text_response(id_str, &e),
                     },
                     None => err_text_response(
@@ -194,6 +211,18 @@ impl DietProxy {
             ),
         }
     }
+}
+
+const MAX_RESPONSE_BYTES: usize = 64 * 1024;
+
+/// Accept either `(server="prism", tool="prism_scan")` or `(server="", tool="prism::prism_scan")`.
+fn split_qualified<'a>(server: &'a str, tool: &'a str) -> (&'a str, &'a str) {
+    if server.is_empty() {
+        if let Some((s, t)) = tool.split_once("::") {
+            return (s, t);
+        }
+    }
+    (server, tool)
 }
 
 fn ok_text_response(id_str: &str, text: &str) -> String {
@@ -241,5 +270,15 @@ mod tests {
         // Malformed JSON returns -32700.
         let bad = p.handle_line("{not-json").unwrap();
         assert!(bad.contains("-32700"));
+
+        // Qualified name splitting helper handles both styles.
+        assert_eq!(
+            split_qualified("", "prism::prism_scan"),
+            ("prism", "prism_scan")
+        );
+        assert_eq!(
+            split_qualified("prism", "prism_scan"),
+            ("prism", "prism_scan")
+        );
     }
 }
