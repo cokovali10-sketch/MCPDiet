@@ -1,6 +1,6 @@
 [package]
 name = "mcpdiet"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 license = "MIT"
 description = "Zero-dependency Rust stdio MCP proxy that cuts Turn-1 tool-schema token bloat by 85-95%."

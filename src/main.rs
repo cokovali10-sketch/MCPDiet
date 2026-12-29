@@ -32,6 +32,7 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         "init" => cmd_init(&args[1..]),
+        "import" => cmd_import(&args[1..]),
         "bench" => cmd_bench(&args[1..]),
         "proxy" => cmd_proxy(&args[1..]),
         other => {
@@ -45,8 +46,9 @@ fn print_help() {
     println!(
         "MCPDiet {} — Put every MCP server on a Turn-1 token diet.\n\n\
 USAGE:\n\
-    mcpdiet init [mcpdiet.json]    Create starter mcpdiet.json configuration\n\
-    mcpdiet bench <config.json>    Measure exact Turn-1 token savings across upstream servers\n\
+    mcpdiet init [mcpdiet.json]                  Create starter mcpdiet.json configuration\n\
+    mcpdiet import <existing.json> [--out file]  Convert existing MCP config into mcpdiet.json\n\
+    mcpdiet bench <config.json>                  Measure exact Turn-1 token savings\n\
     mcpdiet proxy <config.json>    Run stdio JSON-RPC 2.0 MCP proxy (3 meta-tools only)\n\
     mcpdiet version                Print version\n",
         VERSION
@@ -66,6 +68,74 @@ fn cmd_init(args: &[String]) -> ExitCode {
     }
     println!("Created {}", path);
     println!("Next: edit {} and run `mcpdiet bench {}`", path, path);
+    ExitCode::SUCCESS
+}
+
+fn cmd_import(args: &[String]) -> ExitCode {
+    let Some(src) = args.first().filter(|s| !s.starts_with("--")) else {
+        eprintln!("Usage: mcpdiet import <existing_mcp_config.json> [--out mcpdiet.json]");
+        return ExitCode::from(2);
+    };
+    let out_path = args
+        .windows(2)
+        .find(|w| w[0] == "--out")
+        .map(|w| w[1].as_str())
+        .unwrap_or("mcpdiet.json");
+
+    let cfg = match DietConfig::load(Path::new(src)) {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("{}", e);
+            return ExitCode::from(1);
+        }
+    };
+    let mut entries = Vec::new();
+    let mut skipped = 0usize;
+    for s in &cfg.servers {
+        if s.name.eq_ignore_ascii_case("mcpdiet") {
+            skipped += 1;
+            continue;
+        }
+        let args_json = s
+            .args
+            .iter()
+            .map(|a| format!("\"{}\"", json::json_escape(a)))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let env_part = if s.env.is_empty() {
+            String::new()
+        } else {
+            let pairs = s
+                .env
+                .iter()
+                .map(|(k, v)| format!("\"{}\": \"{}\"", json::json_escape(k), json::json_escape(v)))
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!(",\n      \"env\": {{ {} }}", pairs)
+        };
+        entries.push(format!(
+            "    \"{}\": {{\n      \"command\": \"{}\",\n      \"args\": [{}]{}\n    }}",
+            json::json_escape(&s.name),
+            json::json_escape(&s.command),
+            args_json,
+            env_part
+        ));
+    }
+    let body = format!(
+        "{{\n  \"mcpServers\": {{\n{}\n  }}\n}}\n",
+        entries.join(",\n")
+    );
+    if let Err(e) = fs::write(out_path, &body) {
+        eprintln!("failed to write {}: {}", out_path, e);
+        return ExitCode::from(1);
+    }
+    println!(
+        "Imported {} server(s) into {} (skipped {} self-entry).",
+        entries.len(),
+        out_path,
+        skipped
+    );
+    println!("Next: run `mcpdiet bench {}`", out_path);
     ExitCode::SUCCESS
 }
 
