@@ -20,6 +20,8 @@
 ## Live Benchmark (Real Machine)
 
 <div align="center">
+  <img src="assets/architecture.svg" alt="MCPDiet -94.8% Turn-1 token savings chart" width="95%" />
+  <br /><br />
   <img src="assets/demo.svg" alt="MCPDiet live benchmark terminal demo" width="95%" />
 </div>
 

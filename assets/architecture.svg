@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 220" width="960" height="220" role="img" aria-label="MCPDiet Turn-1 Context Savings Pipeline">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#060911"/>
+      <stop offset="100%" stop-color="#0c1324"/>
+    </linearGradient>
+    <linearGradient id="barOld" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#fb7185"/>
+      <stop offset="100%" stop-color="#f97316"/>
+    </linearGradient>
+    <linearGradient id="barNew" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#34d399"/>
+      <stop offset="100%" stop-color="#22d3ee"/>
+    </linearGradient>
+    <style>
+      .t { font: 700 13px ui-monospace, SFMono-Regular, Consolas, monospace; fill: #94a3b8; letter-spacing: 1.5px; }
+      .lbl { font: 700 14px system-ui, -apple-system, Segoe UI, sans-serif; fill: #eef3fb; }
+      .sub { font: 500 12px ui-monospace, SFMono-Regular, Consolas, monospace; fill: #94a3b8; }
+      .big { font: 800 32px system-ui, -apple-system, Segoe UI, sans-serif; fill: #34d399; }
+      @keyframes growOld { from { width: 0; } to { width: 520px; } }
+      @keyframes growNew { from { width: 0; } to { width: 27px; } }
+      .b-old { animation: growOld 1.1s ease-out forwards; }
+      .b-new { animation: growNew 1.1s ease-out forwards; }
+    </style>
+  </defs>
+
+  <rect width="960" height="220" rx="18" fill="url(#bg)"/>
+  <rect x="1" y="1" width="958" height="218" rx="17" fill="none" stroke="rgba(52,211,153,0.25)"/>
+
+  <text x="36" y="36" class="t">LIVE BENCHMARK · 2 MCP SERVERS · 92 TOOLS → 3 META-TOOLS</text>
+
+  <text x="36" y="78" class="lbl">Direct MCP config (92 tool schemas loaded every Turn 1)</text>
+  <rect x="36" y="90" width="520" height="24" rx="8" fill="url(#barOld)" class="b-old"/>
+  <text x="572" y="107" class="sub">14,062 B  (~3,516 tok)</text>
+
+  <text x="36" y="148" class="lbl">Through MCPDiet proxy (search / schema / call)</text>
+  <rect x="36" y="160" width="27" height="24" rx="8" fill="url(#barNew)" class="b-new"/>
+  <text x="80" y="177" class="sub">726 B  (~182 tok)  ·  411 KB zero-dep Rust binary</text>
+
+  <rect x="758" y="64" width="168" height="118" rx="14" fill="rgba(52,211,153,0.08)" stroke="rgba(52,211,153,0.35)"/>
+  <text x="842" y="122" text-anchor="middle" class="big">-94.8%</text>
+  <text x="842" y="148" text-anchor="middle" class="sub">Turn-1 tokens</text>
+  <text x="842" y="166" text-anchor="middle" class="sub">5/5 tests pass</text>
+</svg>
