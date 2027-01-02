@@ -37,7 +37,12 @@ impl DietProxy {
             match UpstreamClient::connect(server.clone()) {
                 Ok(mut client) => {
                     match client.list_tools() {
-                        Ok(list) => index.ingest_tools_list(&server.name, &list),
+                        Ok(list) => {
+                            index.ingest_tools_list(&server.name, &list);
+                            index.tools.retain(|t| {
+                                t.server != server.name || server.is_tool_allowed(&t.name)
+                            });
+                        }
                         Err(e) => eprintln!("[mcpdiet] warn: {}: {}", server.name, e),
                     }
                     clients.insert(server.name.clone(), client);
@@ -194,6 +199,15 @@ impl DietProxy {
                     .and_then(JsonValue::as_str)
                     .unwrap_or("");
                 let (server, tool) = split_qualified(raw_server, raw_tool);
+                if self.index.get_tool(server, tool).is_none() {
+                    return err_text_response(
+                        id_str,
+                        &format!(
+                            "Tool '{}::{}' is not indexed or blocked by allow_tools/deny_tools policy.",
+                            server, tool
+                        ),
+                    );
+                }
                 let tool_args = args
                     .and_then(|a| a.get("arguments"))
                     .map(JsonValue::to_json)

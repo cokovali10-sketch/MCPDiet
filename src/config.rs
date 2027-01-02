@@ -12,6 +12,23 @@ pub struct UpstreamConfig {
     pub command: String,
     pub args: Vec<String>,
     pub env: BTreeMap<String, String>,
+    /// Optional whitelist of tool names exposed from this server (empty = allow all).
+    pub allow_tools: Vec<String>,
+    /// Optional blacklist of tool names hidden and blocked from invocation on this server.
+    pub deny_tools: Vec<String>,
+}
+
+impl UpstreamConfig {
+    /// Returns `true` if `tool_name` is permitted by `allow_tools` and `deny_tools`.
+    pub fn is_tool_allowed(&self, tool_name: &str) -> bool {
+        if self.deny_tools.iter().any(|d| d == tool_name) {
+            return false;
+        }
+        if !self.allow_tools.is_empty() {
+            return self.allow_tools.iter().any(|a| a == tool_name);
+        }
+        true
+    }
 }
 
 /// Complete `mcpdiet.json` configuration.
@@ -61,11 +78,15 @@ impl DietConfig {
                         .collect()
                 })
                 .unwrap_or_default();
+            let allow_tools = parse_string_list(val, "allow_tools");
+            let deny_tools = parse_string_list(val, "deny_tools");
             servers.push(UpstreamConfig {
                 name: name.clone(),
                 command: cmd,
                 args,
                 env,
+                allow_tools,
+                deny_tools,
             });
         }
         Ok(Self { servers })
@@ -85,6 +106,18 @@ impl DietConfig {
     }
 }
 
+fn parse_string_list(val: &JsonValue, key: &str) -> Vec<String> {
+    val.get(key)
+        .and_then(JsonValue::as_arr)
+        .map(|arr| {
+            arr.iter()
+                .filter_map(JsonValue::as_str)
+                .map(String::from)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -93,7 +126,13 @@ mod tests {
     fn parses_standard_mcp_servers_config() {
         let raw = r#"{
           "mcpServers": {
-            "prism": { "command": "prism.exe", "args": ["mcp"], "env": { "LOG": "0" } }
+            "prism": {
+              "command": "prism.exe",
+              "args": ["mcp"],
+              "env": { "LOG": "0" },
+              "allow_tools": ["prism_scan", "prism_status"],
+              "deny_tools": ["prism_status"]
+            }
           }
         }"#;
         let cfg = DietConfig::parse(raw).unwrap();
@@ -101,5 +140,8 @@ mod tests {
         assert_eq!(cfg.servers[0].name, "prism");
         assert_eq!(cfg.servers[0].args, vec!["mcp"]);
         assert_eq!(cfg.servers[0].env.get("LOG").map(String::as_str), Some("0"));
+        assert!(cfg.servers[0].is_tool_allowed("prism_scan"));
+        assert!(!cfg.servers[0].is_tool_allowed("prism_status"));
+        assert!(!cfg.servers[0].is_tool_allowed("prism_other"));
     }
 }
