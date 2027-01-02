@@ -23,6 +23,8 @@
   <img src="assets/architecture.svg" alt="MCPDiet -94.8% Turn-1 token savings chart" width="95%" />
   <br /><br />
   <img src="assets/demo.svg" alt="MCPDiet live benchmark terminal demo" width="95%" />
+  <br /><br />
+  <img src="assets/dashboard-v1.svg" alt="MCPDiet v1.0.0 local web dashboard and capabilities" width="95%" />
 </div>
 
 | Setup | Tools sent on Turn 1 | Schema bytes | Est. tokens | Savings |
