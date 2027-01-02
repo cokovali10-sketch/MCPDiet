@@ -91,6 +91,33 @@ Replace your multiple MCP entries with **one** MCPDiet entry in Claude Code, Cur
 
 ---
 
+## Pass-Through Tools & Annotations (v0.6.0)
+
+Hiding every tool behind `mcpdiet_call` saves the most tokens, **but** some MCP clients only trigger native permission prompts and read `destructiveHint` on top-level `tools/list` entries.
+
+In `v0.6.0`, you can keep hot-path or high-risk tools directly at top-level `tools/list` while keeping everything else compressed:
+
+```json
+{
+  "servers": [
+    {
+      "name": "github",
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-github"],
+      "allow_tools": [],
+      "deny_tools": [],
+      "passthrough_tools": ["delete_repository", "merge_pull_request"]
+    }
+  ]
+}
+```
+
+- **`passthrough_tools`** — exposed directly in `tools/list` with their original `inputSchema` and `annotations`, forwarded straight to the upstream server (with collision protection if two servers share a name).
+- **`[destructive]` & `annotations`** — even for non-passthrough tools, `mcpdiet_search` flags `destructiveHint: true` tools with `[destructive]`, and `mcpdiet_schema` returns the tool's full `annotations` block.
+- **`allow_tools` / `deny_tools`** — per-server policy filters enforced consistently across `search`, `schema`, `call`, and `passthrough_tools`.
+
+---
+
 ## Built-In Reliability Safeguards
 
 - **Zero external runtime dependencies** — pure Rust 2021 `std`, compiles in ~1.5 s.
