@@ -23,6 +23,8 @@ pub struct UpstreamConfig {
     pub deny_tools: Vec<String>,
     /// Optional hot-path tools exposed directly at top-level `tools/list` with original `annotations`.
     pub passthrough_tools: Vec<String>,
+    /// Automatically expose any tool with `annotations.destructiveHint: true` at top-level `tools/list`.
+    pub passthrough_destructive: bool,
 }
 
 impl UpstreamConfig {
@@ -76,6 +78,10 @@ impl DietConfig {
             .and_then(JsonValue::as_obj)
             .ok_or_else(|| "config missing top-level \"mcpServers\" object".to_string())?;
 
+        let global_passthrough_destructive = root
+            .get("passthrough_destructive")
+            .and_then(JsonValue::as_bool)
+            .unwrap_or(false);
         let mut servers = Vec::new();
         for (name, val) in servers_obj {
             let url = val
@@ -126,6 +132,10 @@ impl DietConfig {
             let allow_tools = parse_string_list(val, "allow_tools");
             let deny_tools = parse_string_list(val, "deny_tools");
             let passthrough_tools = parse_string_list(val, "passthrough_tools");
+            let passthrough_destructive = val
+                .get("passthrough_destructive")
+                .and_then(JsonValue::as_bool)
+                .unwrap_or(global_passthrough_destructive);
             servers.push(UpstreamConfig {
                 name: name.clone(),
                 command: cmd,
@@ -136,6 +146,7 @@ impl DietConfig {
                 allow_tools,
                 deny_tools,
                 passthrough_tools,
+                passthrough_destructive,
             });
         }
         let max_response_bytes = root
@@ -261,5 +272,21 @@ mod tests {
 
         let tiny = r#"{"max_response_bytes": 10, "mcpServers": {}}"#;
         assert_eq!(DietConfig::parse(tiny).unwrap().max_response_bytes, 1024);
+    }
+
+    #[test]
+    fn parses_passthrough_destructive_global_and_per_server() {
+        let raw = r#"{
+          "passthrough_destructive": true,
+          "mcpServers": {
+            "a": { "command": "a.exe" },
+            "b": { "command": "b.exe", "passthrough_destructive": false }
+          }
+        }"#;
+        let cfg = DietConfig::parse(raw).unwrap();
+        let a = cfg.servers.iter().find(|s| s.name == "a").unwrap();
+        let b = cfg.servers.iter().find(|s| s.name == "b").unwrap();
+        assert!(a.passthrough_destructive);
+        assert!(!b.passthrough_destructive);
     }
 }

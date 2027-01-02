@@ -64,17 +64,18 @@ impl DietProxy {
                             index.tools.retain(|t| {
                                 t.server != server.name || server.is_tool_allowed(&t.name)
                             });
-                            let server_tools: Vec<String> = index
+                            let server_tools: Vec<(String, bool)> = index
                                 .tools
                                 .iter()
                                 .filter(|t| t.server == server.name)
-                                .map(|t| t.name.clone())
+                                .map(|t| (t.name.clone(), t.destructive_hint))
                                 .collect();
-                            for tool_name in server_tools {
-                                let matched = server
-                                    .passthrough_tools
-                                    .iter()
-                                    .any(|pat| glob_match(pat, &tool_name));
+                            for (tool_name, is_destructive) in server_tools {
+                                let matched = (server.passthrough_destructive && is_destructive)
+                                    || server
+                                        .passthrough_tools
+                                        .iter()
+                                        .any(|pat| glob_match(pat, &tool_name));
                                 if matched {
                                     // Avoid colliding with another server's passthrough tool or meta-tools.
                                     let exposed = if passthrough.contains_key(&tool_name)

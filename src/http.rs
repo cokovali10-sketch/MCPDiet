@@ -433,6 +433,7 @@ data: {"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"ping_http","descriptio
             allow_tools: Vec::new(),
             deny_tools: Vec::new(),
             passthrough_tools: Vec::new(),
+            passthrough_destructive: false,
         };
         let mut client = HttpUpstream::connect(cfg).unwrap();
         assert_eq!(client.session_id.as_deref(), Some("sess-42"));

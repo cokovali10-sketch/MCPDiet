@@ -128,6 +128,7 @@ Replace your multiple MCP entries with **one** MCPDiet entry in Claude Code, Cur
 | `url`, `headers` | Server | Remote **Streamable HTTP** endpoint (`http://` via pure `std` TCP, `https://` via system `curl` with strict TLS). Header values expand `${ENV_VAR}`. |
 | `allow_tools` / `deny_tools` | Server | Per-server policy filters supporting `*`/`?` globs, enforced across `search`, `schema`, `call`, and `passthrough_tools`. |
 | `passthrough_tools` | Server | Hot-path or high-risk tools (supports `*`/`?` globs) exposed directly at top-level `tools/list` with their original `inputSchema` and `annotations`. |
+| `passthrough_destructive` | Root / Server | Auto-expose every tool with `annotations.destructiveHint: true` at top-level `tools/list` without maintaining a manual list (`v1.1.0`). |
 
 ---
 
@@ -168,6 +169,7 @@ No. Failed upstreams log a warning to `stderr` while healthy servers keep workin
 
 ## Release Highlights
 
+- **`v1.1.0`** — **`passthrough_destructive: true`** (root & per-server override) to automatically promote every `destructiveHint: true` tool to top-level `tools/list`.
 - **`v1.0.0`** — **3,063 LOC pure zero-dep Rust (~647 KB)**, 19/19 tests: glob/synonym/typo-tolerant search & policy matcher (`*`/`?` in `allow_tools`/`deny_tools`/`passthrough_tools`), built-in local web dashboard (`mcpdiet ui`), structured JSONL `audit_log`, `mcpdiet export-client` (7 clients), and shell `completions`.
 - **`v0.9.0`** — `mcpdiet doctor`, configurable `max_response_bytes`, honest `bench` accounting including `passthrough_tools`, complete FAQ & docs.
 - **`v0.8.0`** — Remote **Streamable HTTP** upstreams (`url`, `${ENV_VAR}` `headers`, JSON + SSE, chunked decoding, `Mcp-Session-Id`).
