@@ -8,11 +8,12 @@ mod proxy;
 mod upstream;
 
 use config::DietConfig;
-use proxy::{DietProxy, META_TOOLS_JSON};
+use proxy::DietProxy;
 use std::env;
 use std::fs;
 use std::path::Path;
 use std::process::ExitCode;
+use std::time::Instant;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -35,6 +36,7 @@ fn main() -> ExitCode {
         "init" => cmd_init(&args[1..]),
         "import" => cmd_import(&args[1..]),
         "bench" => cmd_bench(&args[1..]),
+        "doctor" => cmd_doctor(&args[1..]),
         "proxy" => cmd_proxy(&args[1..]),
         other => {
             eprintln!("Unknown command '{}'. Run `mcpdiet help` for usage.", other);
@@ -50,6 +52,7 @@ USAGE:\n\
     mcpdiet init [mcpdiet.json]                  Create starter mcpdiet.json configuration\n\
     mcpdiet import <existing.json> [--out file]  Convert existing MCP config into mcpdiet.json\n\
     mcpdiet bench <config.json> [--json]         Measure exact Turn-1 token savings per server\n\
+    mcpdiet doctor <config.json>                 Health-check every stdio/HTTP upstream server\n\
     mcpdiet proxy <config.json>    Run stdio JSON-RPC 2.0 MCP proxy (3 meta-tools only)\n\
     mcpdiet version                Print version\n",
         VERSION
@@ -177,7 +180,9 @@ fn cmd_bench(args: &[String]) -> ExitCode {
         }
     };
     let proxy = DietProxy::start(&cfg);
-    let stats = proxy.index.compute_savings(META_TOOLS_JSON);
+    let diet_json = proxy.build_tools_list_json();
+    let stats = proxy.index.compute_savings(&diet_json);
+    let top_level_count = 3 + proxy.passthrough.len();
     let breakdown = proxy.index.per_server_breakdown();
     let passthrough_set: std::collections::BTreeSet<(String, String)> =
         proxy.passthrough.values().cloned().collect();
@@ -228,8 +233,8 @@ fn cmd_bench(args: &[String]) -> ExitCode {
             stats.raw_schema_bytes, stats.raw_est_tokens
         );
         println!(
-            "  MCPDiet meta-tools (3) : {} bytes (~{} tokens)",
-            stats.diet_schema_bytes, stats.diet_est_tokens
+            "  MCPDiet exposed ({:>2})   : {} bytes (~{} tokens)",
+            top_level_count, stats.diet_schema_bytes, stats.diet_est_tokens
         );
         println!(
             "  Turn-1 savings         : ~{} tokens ({:.1}%)",
@@ -254,6 +259,80 @@ fn cmd_bench(args: &[String]) -> ExitCode {
         }
     }
     ExitCode::SUCCESS
+}
+
+fn cmd_doctor(args: &[String]) -> ExitCode {
+    let path = args
+        .first()
+        .filter(|s| !s.starts_with("--"))
+        .map(String::as_str)
+        .unwrap_or("mcpdiet.json");
+    let cfg = match DietConfig::load(Path::new(path)) {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("{}", e);
+            return ExitCode::from(1);
+        }
+    };
+    println!(
+        "MCPDiet Doctor | config={} | max_response_bytes={}",
+        path, cfg.max_response_bytes
+    );
+    let mut healthy = 0usize;
+    let mut failed = 0usize;
+    for s in &cfg.servers {
+        let transport = if s.url.is_some() { "http" } else { "stdio" };
+        let empty_hdrs: Vec<&str> = s
+            .headers
+            .iter()
+            .filter(|(_, v)| v.trim().is_empty() || v.trim().ends_with("Bearer"))
+            .map(|(k, _)| k.as_str())
+            .collect();
+        let t0 = Instant::now();
+        match upstream::UpstreamClient::connect(s.clone()) {
+            Ok(mut client) => match client.list_tools() {
+                Ok(list) => {
+                    let ms = t0.elapsed().as_millis();
+                    let mut idx = index::ToolIndex::default();
+                    idx.ingest_tools_list(&s.name, &list);
+                    idx.tools.retain(|t| s.is_tool_allowed(&t.name));
+                    let destructive = idx.tools.iter().filter(|t| t.destructive_hint).count();
+                    healthy += 1;
+                    println!(
+                        "  [OK]   {:<18} ({:<5}) {:>3} tools | {} ms | destructive={}",
+                        s.name,
+                        transport,
+                        idx.tools.len(),
+                        ms,
+                        destructive
+                    );
+                    if !empty_hdrs.is_empty() {
+                        println!(
+                            "         warn: empty/unset env header value(s): {}",
+                            empty_hdrs.join(", ")
+                        );
+                    }
+                }
+                Err(e) => {
+                    failed += 1;
+                    println!(
+                        "  [FAIL] {:<18} ({:<5}) tools/list: {}",
+                        s.name, transport, e
+                    );
+                }
+            },
+            Err(e) => {
+                failed += 1;
+                println!("  [FAIL] {:<18} ({:<5}) connect: {}", s.name, transport, e);
+            }
+        }
+    }
+    println!("Summary: {} healthy, {} failed", healthy, failed);
+    if failed > 0 {
+        ExitCode::from(1)
+    } else {
+        ExitCode::SUCCESS
+    }
 }
 
 fn cmd_proxy(args: &[String]) -> ExitCode {

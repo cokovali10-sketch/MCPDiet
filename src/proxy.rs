@@ -28,6 +28,7 @@ pub struct DietProxy {
     pub stats: SessionStats,
     /// Exposed top-level tool name -> `(server, upstream_tool)` for hot-path pass-through tools.
     pub passthrough: BTreeMap<String, (String, String)>,
+    pub max_response_bytes: usize,
     clients: BTreeMap<String, UpstreamClient>,
 }
 
@@ -73,6 +74,7 @@ impl DietProxy {
             index,
             stats: SessionStats::default(),
             passthrough,
+            max_response_bytes: cfg.max_response_bytes,
             clients,
         }
     }
@@ -147,7 +149,7 @@ impl DietProxy {
         }
     }
 
-    fn build_tools_list_json(&self) -> String {
+    pub fn build_tools_list_json(&self) -> String {
         if self.passthrough.is_empty() {
             return META_TOOLS_JSON.to_string();
         }
@@ -316,10 +318,11 @@ impl DietProxy {
             Some(client) => match client.call_tool(tool, tool_args) {
                 Ok(res) => {
                     let serialized = res.to_json();
-                    if serialized.len() > MAX_RESPONSE_BYTES {
+                    if serialized.len() > self.max_response_bytes {
                         self.stats.truncations += 1;
-                        self.stats.bytes_truncated += serialized.len() - MAX_RESPONSE_BYTES;
-                        let preview: String = serialized.chars().take(MAX_RESPONSE_BYTES).collect();
+                        self.stats.bytes_truncated += serialized.len() - self.max_response_bytes;
+                        let preview: String =
+                            serialized.chars().take(self.max_response_bytes).collect();
                         ok_text_response(
                             id_str,
                             &format!(
@@ -344,8 +347,6 @@ impl DietProxy {
         }
     }
 }
-
-const MAX_RESPONSE_BYTES: usize = 64 * 1024;
 
 /// Accept either `(server="prism", tool="prism_scan")` or `(server="", tool="prism::prism_scan")`.
 fn split_qualified<'a>(server: &'a str, tool: &'a str) -> (&'a str, &'a str) {
@@ -376,6 +377,7 @@ fn err_text_response(id_str: &str, text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::DEFAULT_MAX_RESPONSE_BYTES;
 
     #[test]
     fn exposes_only_three_meta_tools_and_handles_search_and_parse_error() {
@@ -383,6 +385,7 @@ mod tests {
             index: ToolIndex::default(),
             stats: SessionStats::default(),
             passthrough: BTreeMap::new(),
+            max_response_bytes: DEFAULT_MAX_RESPONSE_BYTES,
             clients: BTreeMap::new(),
         };
         let list_raw = p
@@ -434,6 +437,7 @@ mod tests {
             index,
             stats: SessionStats::default(),
             passthrough,
+            max_response_bytes: DEFAULT_MAX_RESPONSE_BYTES,
             clients: BTreeMap::new(),
         };
 

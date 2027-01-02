@@ -37,10 +37,24 @@ impl UpstreamConfig {
     }
 }
 
+/// Default per-call response cap (64 KiB) protecting the agent context window.
+pub const DEFAULT_MAX_RESPONSE_BYTES: usize = 64 * 1024;
+
 /// Complete `mcpdiet.json` configuration.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct DietConfig {
     pub servers: Vec<UpstreamConfig>,
+    /// Maximum bytes returned from a single `tools/call` before truncation.
+    pub max_response_bytes: usize,
+}
+
+impl Default for DietConfig {
+    fn default() -> Self {
+        Self {
+            servers: Vec::new(),
+            max_response_bytes: DEFAULT_MAX_RESPONSE_BYTES,
+        }
+    }
 }
 
 impl DietConfig {
@@ -120,7 +134,15 @@ impl DietConfig {
                 passthrough_tools,
             });
         }
-        Ok(Self { servers })
+        let max_response_bytes = root
+            .get("max_response_bytes")
+            .and_then(JsonValue::as_usize)
+            .map(|n| n.clamp(1024, 4 * 1024 * 1024))
+            .unwrap_or(DEFAULT_MAX_RESPONSE_BYTES);
+        Ok(Self {
+            servers,
+            max_response_bytes,
+        })
     }
 
     /// Starter config template written by `mcpdiet init`.
@@ -218,5 +240,15 @@ mod tests {
             cfg.servers[0].headers.get("X-Client").map(String::as_str),
             Some("mcpdiet")
         );
+        assert_eq!(cfg.max_response_bytes, DEFAULT_MAX_RESPONSE_BYTES);
+    }
+
+    #[test]
+    fn parses_custom_max_response_bytes_and_clamps() {
+        let raw = r#"{"max_response_bytes": 131072, "mcpServers": {}}"#;
+        assert_eq!(DietConfig::parse(raw).unwrap().max_response_bytes, 131072);
+
+        let tiny = r#"{"max_response_bytes": 10, "mcpServers": {}}"#;
+        assert_eq!(DietConfig::parse(tiny).unwrap().max_response_bytes, 1024);
     }
 }
