@@ -1,12 +1,46 @@
-//! Lazy stdio child-process client for downstream MCP servers.
+//! Unified downstream MCP client supporting local `stdio` processes and remote Streamable HTTP.
 
 use crate::config::UpstreamConfig;
+use crate::http::HttpUpstream;
 use crate::json::{parse_json, JsonValue};
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 
+/// Active MCP connection to a single downstream server (`stdio` or Streamable HTTP).
+pub enum UpstreamClient {
+    Stdio(StdioUpstream),
+    Http(HttpUpstream),
+}
+
+impl UpstreamClient {
+    /// Connect to a downstream server (`url` selects Streamable HTTP; otherwise `stdio`).
+    pub fn connect(cfg: UpstreamConfig) -> Result<Self, String> {
+        if cfg.url.is_some() {
+            Ok(Self::Http(HttpUpstream::connect(cfg)?))
+        } else {
+            Ok(Self::Stdio(StdioUpstream::connect(cfg)?))
+        }
+    }
+
+    /// Fetch the downstream server's full `tools/list` result object.
+    pub fn list_tools(&mut self) -> Result<JsonValue, String> {
+        match self {
+            Self::Stdio(c) => c.list_tools(),
+            Self::Http(c) => c.list_tools(),
+        }
+    }
+
+    /// Forward a `tools/call` invocation to the downstream server.
+    pub fn call_tool(&mut self, tool_name: &str, args_json: &str) -> Result<JsonValue, String> {
+        match self {
+            Self::Stdio(c) => c.call_tool(tool_name, args_json),
+            Self::Http(c) => c.call_tool(tool_name, args_json),
+        }
+    }
+}
+
 /// Active stdio MCP connection to a single downstream server.
-pub struct UpstreamClient {
+pub struct StdioUpstream {
     pub cfg: UpstreamConfig,
     child: Child,
     stdin: ChildStdin,
@@ -14,7 +48,7 @@ pub struct UpstreamClient {
     next_id: u64,
 }
 
-impl UpstreamClient {
+impl StdioUpstream {
     /// Spawn the downstream MCP process and perform the `initialize` handshake.
     pub fn connect(cfg: UpstreamConfig) -> Result<Self, String> {
         let mut cmd = build_command(&cfg);
@@ -44,10 +78,11 @@ impl UpstreamClient {
             stdout,
             next_id: 1,
         };
-        let _ = client.request(
-            "initialize",
-            r#"{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"mcpdiet","version":"0.1.0"}}"#,
-        )?;
+        let init_params = format!(
+            "{{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{{}},\"clientInfo\":{{\"name\":\"mcpdiet\",\"version\":\"{}\"}}}}",
+            env!("CARGO_PKG_VERSION")
+        );
+        let _ = client.request("initialize", &init_params)?;
         client.notify("notifications/initialized", "{}")?;
         Ok(client)
     }
@@ -123,7 +158,7 @@ impl UpstreamClient {
     }
 }
 
-impl Drop for UpstreamClient {
+impl Drop for StdioUpstream {
     fn drop(&mut self) {
         let _ = self.child.kill();
         let _ = self.child.wait();

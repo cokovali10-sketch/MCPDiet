@@ -5,13 +5,17 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
 
-/// A single downstream stdio MCP server definition.
+/// A single downstream MCP server definition (local `stdio` process or remote Streamable HTTP `url`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UpstreamConfig {
     pub name: String,
     pub command: String,
     pub args: Vec<String>,
     pub env: BTreeMap<String, String>,
+    /// Optional remote Streamable HTTP endpoint (`http://` or `https://`).
+    pub url: Option<String>,
+    /// Optional HTTP headers (values support `${ENV_VAR}` expansion).
+    pub headers: BTreeMap<String, String>,
     /// Optional whitelist of tool names exposed from this server (empty = allow all).
     pub allow_tools: Vec<String>,
     /// Optional blacklist of tool names hidden and blocked from invocation on this server.
@@ -56,11 +60,32 @@ impl DietConfig {
 
         let mut servers = Vec::new();
         for (name, val) in servers_obj {
+            let url = val
+                .get("url")
+                .and_then(JsonValue::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(String::from);
             let cmd = val
                 .get("command")
                 .and_then(JsonValue::as_str)
-                .ok_or_else(|| format!("server '{}' missing string \"command\"", name))?
+                .unwrap_or("")
                 .to_string();
+            if url.is_none() && cmd.is_empty() {
+                return Err(format!(
+                    "server '{}' must specify either string \"command\" (stdio) or \"url\" (Streamable HTTP)",
+                    name
+                ));
+            }
+            let headers = val
+                .get("headers")
+                .and_then(JsonValue::as_obj)
+                .map(|m| {
+                    m.iter()
+                        .filter_map(|(k, v)| v.as_str().map(|s| (k.clone(), expand_env_vars(s))))
+                        .collect()
+                })
+                .unwrap_or_default();
             let args = val
                 .get("args")
                 .and_then(JsonValue::as_arr)
@@ -88,6 +113,8 @@ impl DietConfig {
                 command: cmd,
                 args,
                 env,
+                url,
+                headers,
                 allow_tools,
                 deny_tools,
                 passthrough_tools,
@@ -122,6 +149,28 @@ fn parse_string_list(val: &JsonValue, key: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
+/// Expand `${VAR}` references in HTTP header values from the process environment.
+fn expand_env_vars(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    let mut rest = input;
+    while let Some(start) = rest.find("${") {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + 2..];
+        if let Some(end) = after.find('}') {
+            let var = &after[..end];
+            if let Ok(val) = std::env::var(var) {
+                out.push_str(&val);
+            }
+            rest = &after[end + 1..];
+        } else {
+            out.push_str("${");
+            rest = after;
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -147,5 +196,27 @@ mod tests {
         assert!(cfg.servers[0].is_tool_allowed("prism_scan"));
         assert!(!cfg.servers[0].is_tool_allowed("prism_status"));
         assert!(!cfg.servers[0].is_tool_allowed("prism_other"));
+    }
+
+    #[test]
+    fn parses_remote_streamable_http_server_config() {
+        let raw = r#"{
+          "mcpServers": {
+            "hosted": {
+              "url": "https://mcp.example.com/mcp",
+              "headers": { "X-Client": "mcpdiet" }
+            }
+          }
+        }"#;
+        let cfg = DietConfig::parse(raw).unwrap();
+        assert_eq!(cfg.servers.len(), 1);
+        assert_eq!(
+            cfg.servers[0].url.as_deref(),
+            Some("https://mcp.example.com/mcp")
+        );
+        assert_eq!(
+            cfg.servers[0].headers.get("X-Client").map(String::as_str),
+            Some("mcpdiet")
+        );
     }
 }

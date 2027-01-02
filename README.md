@@ -118,6 +118,32 @@ In `v0.6.0`, you can keep hot-path or high-risk tools directly at top-level `too
 
 ---
 
+## Remote Streamable HTTP Upstreams & Prompt Caching (v0.8.0)
+
+`MCPDiet` now sits in front of **both** local `stdio` MCP servers and remote **Streamable HTTP** servers (`url` + optional `headers` with `${ENV_VAR}` expansion):
+
+```json
+{
+  "mcpServers": {
+    "local-fs": {
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-filesystem", "."]
+    },
+    "hosted-api": {
+      "url": "https://mcp.example.com/mcp",
+      "headers": {
+        "Authorization": "Bearer ${MCP_TOKEN}"
+      }
+    }
+  }
+}
+```
+
+- **Zero extra Rust crates:** `http://` runs over a pure `std::net::TcpStream` HTTP/1.1 client (chunked decoding, `Mcp-Session-Id` tracking, and both `application/json` & `text/event-stream` SSE responses). `https://` uses the OS `curl` binary with strict TLS verification.
+- **Prompt caching stays intact:** Turn-1 `tools/list` is **100% static** for the entire session (only the 3 meta-tools + any configured `passthrough_tools`), so prefix caching hits every turn. Calling `mcpdiet_schema` only appends a normal tool result to the conversation tail — and `known_hash` (`v0.7.0`) lets agents skip resending unchanged schemas.
+
+---
+
 ## Built-In Reliability Safeguards
 
 - **Zero external runtime dependencies** — pure Rust 2021 `std`, compiles in ~1.5 s.

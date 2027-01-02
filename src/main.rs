@@ -1,6 +1,7 @@
 //! MCPDiet CLI — Put every MCP server on a Turn-1 token diet.
 
 mod config;
+mod http;
 mod index;
 mod json;
 mod proxy;
@@ -94,6 +95,28 @@ fn cmd_import(args: &[String]) -> ExitCode {
     for s in &cfg.servers {
         if s.name.eq_ignore_ascii_case("mcpdiet") {
             skipped += 1;
+            continue;
+        }
+        if let Some(url) = &s.url {
+            let hdr_part = if s.headers.is_empty() {
+                String::new()
+            } else {
+                let pairs = s
+                    .headers
+                    .iter()
+                    .map(|(k, v)| {
+                        format!("\"{}\": \"{}\"", json::json_escape(k), json::json_escape(v))
+                    })
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                format!(",\n      \"headers\": {{ {} }}", pairs)
+            };
+            entries.push(format!(
+                "    \"{}\": {{\n      \"url\": \"{}\"{}\n    }}",
+                json::json_escape(&s.name),
+                json::json_escape(url),
+                hdr_part
+            ));
             continue;
         }
         let args_json = s
