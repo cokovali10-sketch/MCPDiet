@@ -12,6 +12,17 @@ pub struct IndexedTool {
     pub input_schema_json: String,
     pub annotations_json: Option<String>,
     pub destructive_hint: bool,
+    pub schema_hash: String,
+}
+
+/// Deterministic 64-bit FNV-1a hex digest used for `mcpdiet_schema` cache validation.
+pub fn fnv1a_hex(input: &str) -> String {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in input.bytes() {
+        hash ^= b as u64;
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
+    }
+    format!("{:016x}", hash)
 }
 
 impl IndexedTool {
@@ -94,6 +105,11 @@ impl ToolIndex {
                 .and_then(|a| a.get("destructiveHint"))
                 .and_then(JsonValue::as_bool)
                 .unwrap_or(false);
+            let schema_hash = fnv1a_hex(&format!(
+                "{}\n{}",
+                input_schema_json,
+                annotations_json.as_deref().unwrap_or("")
+            ));
             self.tools.push(IndexedTool {
                 server: server.to_string(),
                 name: name.to_string(),
@@ -102,6 +118,7 @@ impl ToolIndex {
                 input_schema_json,
                 annotations_json,
                 destructive_hint,
+                schema_hash,
             });
         }
     }

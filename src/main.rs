@@ -156,6 +156,17 @@ fn cmd_bench(args: &[String]) -> ExitCode {
     let proxy = DietProxy::start(&cfg);
     let stats = proxy.index.compute_savings(META_TOOLS_JSON);
     let breakdown = proxy.index.per_server_breakdown();
+    let passthrough_set: std::collections::BTreeSet<(String, String)> =
+        proxy.passthrough.values().cloned().collect();
+    let destructive_hints: Vec<String> = proxy
+        .index
+        .tools
+        .iter()
+        .filter(|t| {
+            t.destructive_hint && !passthrough_set.contains(&(t.server.clone(), t.name.clone()))
+        })
+        .map(|t| t.qualified_name())
+        .collect();
     if as_json {
         let srv_json: Vec<String> = breakdown
             .iter()
@@ -169,8 +180,12 @@ fn cmd_bench(args: &[String]) -> ExitCode {
                 )
             })
             .collect();
+        let rec_json: Vec<String> = destructive_hints
+            .iter()
+            .map(|q| format!("\"{}\"", json::json_escape(q)))
+            .collect();
         println!(
-            "{{\"config\":\"{}\",\"tools\":{},\"raw_schema_bytes\":{},\"diet_schema_bytes\":{},\"raw_est_tokens\":{},\"diet_est_tokens\":{},\"saved_tokens\":{},\"savings_pct\":{:.1},\"servers\":[{}]}}",
+            "{{\"config\":\"{}\",\"tools\":{},\"raw_schema_bytes\":{},\"diet_schema_bytes\":{},\"raw_est_tokens\":{},\"diet_est_tokens\":{},\"saved_tokens\":{},\"savings_pct\":{:.1},\"servers\":[{}],\"recommended_passthrough\":[{}]}}",
             json::json_escape(path),
             stats.tool_count,
             stats.raw_schema_bytes,
@@ -179,7 +194,8 @@ fn cmd_bench(args: &[String]) -> ExitCode {
             stats.diet_est_tokens,
             stats.saved_tokens,
             stats.savings_pct,
-            srv_json.join(",")
+            srv_json.join(","),
+            rec_json.join(",")
         );
     } else {
         println!("MCPDiet Benchmark | config={}", path);
@@ -203,6 +219,14 @@ fn cmd_bench(args: &[String]) -> ExitCode {
                     "    - {:<18} {:>3} tools | {:>6} B (~{} tok)",
                     b.server, b.tool_count, b.schema_bytes, b.est_tokens
                 );
+            }
+        }
+        if !destructive_hints.is_empty() {
+            println!(
+                "  Recommended passthrough (destructiveHint=true, not yet in passthrough_tools):"
+            );
+            for q in &destructive_hints {
+                println!("    - {}", q);
             }
         }
     }

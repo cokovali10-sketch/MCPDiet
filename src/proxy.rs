@@ -9,13 +9,14 @@ use std::collections::BTreeMap;
 use std::io::{BufRead, Write};
 
 /// The entire upfront schema sent to the AI agent (~260 tokens total instead of 30,000+!).
-pub const META_TOOLS_JSON: &str = r#"{"tools":[{"name":"mcpdiet_search","description":"Search all connected MCP servers' tools by keyword. Returns compact server::tool lines.","inputSchema":{"type":"object","properties":{"query":{"type":"string"},"limit":{"type":"integer"}},"required":["query"]}},{"name":"mcpdiet_schema","description":"Fetch full inputSchema for one tool before calling it.","inputSchema":{"type":"object","properties":{"server":{"type":"string"},"tool":{"type":"string"}},"required":["server","tool"]}},{"name":"mcpdiet_call","description":"Invoke a tool on a connected MCP server.","inputSchema":{"type":"object","properties":{"server":{"type":"string"},"tool":{"type":"string"},"arguments":{"type":"object"}},"required":["server","tool"]}}]}"#;
+pub const META_TOOLS_JSON: &str = r#"{"tools":[{"name":"mcpdiet_search","description":"Search all connected MCP servers' tools by keyword. Returns compact server::tool lines.","inputSchema":{"type":"object","properties":{"query":{"type":"string"},"limit":{"type":"integer"}},"required":["query"]}},{"name":"mcpdiet_schema","description":"Fetch full inputSchema for one tool. Pass known_hash to skip resending an unchanged schema.","inputSchema":{"type":"object","properties":{"server":{"type":"string"},"tool":{"type":"string"},"known_hash":{"type":"string"}},"required":["server","tool"]}},{"name":"mcpdiet_call","description":"Invoke a tool on a connected MCP server.","inputSchema":{"type":"object","properties":{"server":{"type":"string"},"tool":{"type":"string"},"arguments":{"type":"object"}},"required":["server","tool"]}}]}"#;
 
 /// Runtime proxy session counters emitted to stderr on shutdown.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct SessionStats {
     pub searches: usize,
     pub schema_fetches: usize,
+    pub schema_cache_hits: usize,
     pub calls_forwarded: usize,
     pub truncations: usize,
     pub bytes_truncated: usize,
@@ -94,9 +95,10 @@ impl DietProxy {
             }
         }
         eprintln!(
-            "[mcpdiet] session stats: searches={} schemas={} calls={} truncations={} bytes_truncated={}",
+            "[mcpdiet] session stats: searches={} schemas={} schema_cache_hits={} calls={} truncations={} bytes_truncated={}",
             self.stats.searches,
             self.stats.schema_fetches,
+            self.stats.schema_cache_hits,
             self.stats.calls_forwarded,
             self.stats.truncations,
             self.stats.bytes_truncated
@@ -219,9 +221,24 @@ impl DietProxy {
                     .and_then(|a| a.get("tool"))
                     .and_then(JsonValue::as_str)
                     .unwrap_or("");
+                let known_hash = args
+                    .and_then(|a| a.get("known_hash"))
+                    .and_then(JsonValue::as_str);
                 let (server, tool) = split_qualified(raw_server, raw_tool);
                 match self.index.get_tool(server, tool) {
                     Some(t) => {
+                        if let Some(h) = known_hash {
+                            if h == t.schema_hash {
+                                self.stats.schema_cache_hits += 1;
+                                return ok_text_response(
+                                    id_str,
+                                    &format!(
+                                        "{}::{} schema unchanged (schema_hash: {})",
+                                        t.server, t.name, t.schema_hash
+                                    ),
+                                );
+                            }
+                        }
                         let ann = t
                             .annotations_json
                             .as_deref()
@@ -230,8 +247,13 @@ impl DietProxy {
                         ok_text_response(
                             id_str,
                             &format!(
-                                "{}::{}\n{}\ninputSchema: {}{}",
-                                t.server, t.name, t.description, t.input_schema_json, ann
+                                "{}::{}\nschema_hash: {}\n{}\ninputSchema: {}{}",
+                                t.server,
+                                t.name,
+                                t.schema_hash,
+                                t.description,
+                                t.input_schema_json,
+                                ann
                             ),
                         )
                     }
@@ -435,11 +457,27 @@ mod tests {
             .unwrap();
         assert!(search_raw.contains("[destructive]"));
 
-        // Schema surfaces full annotations.
+        // Schema surfaces full annotations and schema_hash.
         let schema_raw = p
             .handle_line(r#"{"jsonrpc":"2.0","id":"3","method":"tools/call","params":{"name":"mcpdiet_schema","arguments":{"server":"gh","tool":"delete_repo"}}}"#)
             .unwrap();
         assert!(schema_raw.contains("annotations:"));
         assert!(schema_raw.contains("destructiveHint"));
+        assert!(schema_raw.contains("schema_hash:"));
+
+        // Calling mcpdiet_schema again with known_hash returns a compact cache hit.
+        let hash = p
+            .index
+            .get_tool("gh", "delete_repo")
+            .unwrap()
+            .schema_hash
+            .clone();
+        let hit_req = format!(
+            r#"{{"jsonrpc":"2.0","id":"4","method":"tools/call","params":{{"name":"mcpdiet_schema","arguments":{{"server":"gh","tool":"delete_repo","known_hash":"{}"}}}}}}"#,
+            hash
+        );
+        let hit_raw = p.handle_line(&hit_req).unwrap();
+        assert!(hit_raw.contains("schema unchanged"));
+        assert_eq!(p.stats.schema_cache_hits, 1);
     }
 }
