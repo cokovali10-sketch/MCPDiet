@@ -121,10 +121,11 @@ Replace your multiple MCP entries with **one** MCPDiet entry in Claude Code, Cur
 | Field | Scope | Description |
 |---|---|---|
 | `max_response_bytes` | Root | Cap for a single `tools/call` response before truncation (default `65536`, clamped `1024..=4194304`). |
+| `audit_log` | Root | Optional JSONL file path for structured runtime call audit events (`ts`, `server`, `tool`, `duration_ms`, `bytes_out`, `truncated`, `error`). |
 | `command`, `args`, `env` | Server | Local `stdio` MCP process (auto-wraps `npx`/`npm`/`pnpm`/`yarn`/`.cmd`/`.bat` via `cmd /C` on Windows). |
 | `url`, `headers` | Server | Remote **Streamable HTTP** endpoint (`http://` via pure `std` TCP, `https://` via system `curl` with strict TLS). Header values expand `${ENV_VAR}`. |
-| `allow_tools` / `deny_tools` | Server | Per-server policy filters enforced across `search`, `schema`, `call`, and `passthrough_tools`. |
-| `passthrough_tools` | Server | Hot-path or high-risk tools exposed directly at top-level `tools/list` with their original `inputSchema` and `annotations` (collision-safe). |
+| `allow_tools` / `deny_tools` | Server | Per-server policy filters supporting `*`/`?` globs, enforced across `search`, `schema`, `call`, and `passthrough_tools`. |
+| `passthrough_tools` | Server | Hot-path or high-risk tools (supports `*`/`?` globs) exposed directly at top-level `tools/list` with their original `inputSchema` and `annotations`. |
 
 ---
 
@@ -155,6 +156,9 @@ No. Failed upstreams log a warning to `stderr` while healthy servers keep workin
 | `mcpdiet import <cfg> [--out file]` | Convert standard `mcpServers` config (local `stdio` and remote `url`/`headers`; skips self-entry). |
 | `mcpdiet doctor <file>` | Health-check every upstream (`stdio`/`http`), latency in `ms`, tool count, destructive hints, and unset env headers. |
 | `mcpdiet bench <file> [--json]` | Measure exact Turn-1 byte & token savings (includes `passthrough_tools` cost & `recommended_passthrough`). |
+| `mcpdiet ui <file> [--port 4040]` | Launch zero-dependency local web dashboard on `127.0.0.1` (KPIs, server bars, live fuzzy search, schema inspector). |
+| `mcpdiet export-client <client> [file]` | Generate copy-paste config for `claude`, `cursor`, `vscode`, `cline`, `antigravity`, `windsurf`, or `zed`. |
+| `mcpdiet completions <shell>` | Print shell completions for `bash`, `zsh`, `fish`, or `powershell`. |
 | `mcpdiet proxy <file>` | Run the stdio JSON-RPC 2.0 MCP proxy. |
 | `mcpdiet version` | Print version. |
 
@@ -162,6 +166,7 @@ No. Failed upstreams log a warning to `stderr` while healthy servers keep workin
 
 ## Release Highlights
 
+- **`v1.0.0`** — **3,063 LOC pure zero-dep Rust (~647 KB)**, 19/19 tests: glob/synonym/typo-tolerant search & policy matcher (`*`/`?` in `allow_tools`/`deny_tools`/`passthrough_tools`), built-in local web dashboard (`mcpdiet ui`), structured JSONL `audit_log`, `mcpdiet export-client` (7 clients), and shell `completions`.
 - **`v0.9.0`** — `mcpdiet doctor`, configurable `max_response_bytes`, honest `bench` accounting including `passthrough_tools`, complete FAQ & docs.
 - **`v0.8.0`** — Remote **Streamable HTTP** upstreams (`url`, `${ENV_VAR}` `headers`, JSON + SSE, chunked decoding, `Mcp-Session-Id`).
 - **`v0.7.0`** — 64-bit FNV-1a **`schema_hash` / `known_hash`** cache validation in `mcpdiet_schema` (`schema_cache_hits` stat) and `recommended_passthrough` hints in `bench`.

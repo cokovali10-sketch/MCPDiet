@@ -1,12 +1,16 @@
 //! Stdio JSON-RPC 2.0 MCP proxy exposing only 3 ultra-compact meta-tools:
 //! `mcpdiet_search`, `mcpdiet_schema`, and `mcpdiet_call`.
 
+use crate::audit::{append_audit_event, AuditEvent};
 use crate::config::DietConfig;
 use crate::index::ToolIndex;
 use crate::json::{json_escape, parse_json, JsonValue};
+use crate::matcher::glob_match;
 use crate::upstream::UpstreamClient;
 use std::collections::BTreeMap;
 use std::io::{BufRead, Write};
+use std::path::PathBuf;
+use std::time::Instant;
 
 /// The entire upfront schema sent to the AI agent (~260 tokens total instead of 30,000+!).
 pub const META_TOOLS_JSON: &str = r#"{"tools":[{"name":"mcpdiet_search","description":"Search all connected MCP servers' tools by keyword. Returns compact server::tool lines.","inputSchema":{"type":"object","properties":{"query":{"type":"string"},"limit":{"type":"integer"}},"required":["query"]}},{"name":"mcpdiet_schema","description":"Fetch full inputSchema for one tool. Pass known_hash to skip resending an unchanged schema.","inputSchema":{"type":"object","properties":{"server":{"type":"string"},"tool":{"type":"string"},"known_hash":{"type":"string"}},"required":["server","tool"]}},{"name":"mcpdiet_call","description":"Invoke a tool on a connected MCP server.","inputSchema":{"type":"object","properties":{"server":{"type":"string"},"tool":{"type":"string"},"arguments":{"type":"object"}},"required":["server","tool"]}}]}"#;
@@ -29,10 +33,23 @@ pub struct DietProxy {
     /// Exposed top-level tool name -> `(server, upstream_tool)` for hot-path pass-through tools.
     pub passthrough: BTreeMap<String, (String, String)>,
     pub max_response_bytes: usize,
+    pub audit_log: Option<PathBuf>,
     clients: BTreeMap<String, UpstreamClient>,
 }
 
 impl DietProxy {
+    #[cfg(test)]
+    pub fn from_index_for_test(index: ToolIndex) -> Self {
+        Self {
+            index,
+            stats: SessionStats::default(),
+            passthrough: BTreeMap::new(),
+            max_response_bytes: crate::config::DEFAULT_MAX_RESPONSE_BYTES,
+            audit_log: None,
+            clients: BTreeMap::new(),
+        }
+    }
+
     /// Connect to all configured upstream servers, index their tools, and return the ready proxy.
     pub fn start(cfg: &DietConfig) -> Self {
         let mut index = ToolIndex::default();
@@ -47,19 +64,27 @@ impl DietProxy {
                             index.tools.retain(|t| {
                                 t.server != server.name || server.is_tool_allowed(&t.name)
                             });
-                            for pt in &server.passthrough_tools {
-                                if server.is_tool_allowed(pt)
-                                    && index.get_tool(&server.name, pt).is_some()
-                                {
+                            let server_tools: Vec<String> = index
+                                .tools
+                                .iter()
+                                .filter(|t| t.server == server.name)
+                                .map(|t| t.name.clone())
+                                .collect();
+                            for tool_name in server_tools {
+                                let matched = server
+                                    .passthrough_tools
+                                    .iter()
+                                    .any(|pat| glob_match(pat, &tool_name));
+                                if matched {
                                     // Avoid colliding with another server's passthrough tool or meta-tools.
-                                    let exposed = if passthrough.contains_key(pt)
-                                        || pt.starts_with("mcpdiet_")
+                                    let exposed = if passthrough.contains_key(&tool_name)
+                                        || tool_name.starts_with("mcpdiet_")
                                     {
-                                        format!("{}::{}", server.name, pt)
+                                        format!("{}::{}", server.name, tool_name)
                                     } else {
-                                        pt.clone()
+                                        tool_name.clone()
                                     };
-                                    passthrough.insert(exposed, (server.name.clone(), pt.clone()));
+                                    passthrough.insert(exposed, (server.name.clone(), tool_name));
                                 }
                             }
                         }
@@ -75,6 +100,7 @@ impl DietProxy {
             stats: SessionStats::default(),
             passthrough,
             max_response_bytes: cfg.max_response_bytes,
+            audit_log: cfg.audit_log.as_deref().map(PathBuf::from),
             clients,
         }
     }
@@ -305,20 +331,48 @@ impl DietProxy {
 
     fn forward_call(&mut self, id_str: &str, server: &str, tool: &str, tool_args: &str) -> String {
         self.stats.calls_forwarded += 1;
+        let t0 = Instant::now();
         if self.index.get_tool(server, tool).is_none() {
-            return err_text_response(
-                id_str,
-                &format!(
-                    "Tool '{}::{}' is not indexed or blocked by allow_tools/deny_tools policy.",
-                    server, tool
-                ),
+            let msg = format!(
+                "Tool '{}::{}' is not indexed or blocked by allow_tools/deny_tools policy.",
+                server, tool
             );
+            if let Some(log_path) = &self.audit_log {
+                append_audit_event(
+                    log_path,
+                    &AuditEvent {
+                        event: "call",
+                        server,
+                        tool,
+                        duration_ms: t0.elapsed().as_millis(),
+                        bytes_out: 0,
+                        truncated: false,
+                        error: Some(&msg),
+                    },
+                );
+            }
+            return err_text_response(id_str, &msg);
         }
         match self.clients.get_mut(server) {
             Some(client) => match client.call_tool(tool, tool_args) {
                 Ok(res) => {
                     let serialized = res.to_json();
-                    if serialized.len() > self.max_response_bytes {
+                    let truncated = serialized.len() > self.max_response_bytes;
+                    if let Some(log_path) = &self.audit_log {
+                        append_audit_event(
+                            log_path,
+                            &AuditEvent {
+                                event: "call",
+                                server,
+                                tool,
+                                duration_ms: t0.elapsed().as_millis(),
+                                bytes_out: serialized.len(),
+                                truncated,
+                                error: None,
+                            },
+                        );
+                    }
+                    if truncated {
                         self.stats.truncations += 1;
                         self.stats.bytes_truncated += serialized.len() - self.max_response_bytes;
                         let preview: String =
@@ -338,12 +392,42 @@ impl DietProxy {
                         )
                     }
                 }
-                Err(e) => err_text_response(id_str, &e),
+                Err(e) => {
+                    if let Some(log_path) = &self.audit_log {
+                        append_audit_event(
+                            log_path,
+                            &AuditEvent {
+                                event: "call",
+                                server,
+                                tool,
+                                duration_ms: t0.elapsed().as_millis(),
+                                bytes_out: 0,
+                                truncated: false,
+                                error: Some(&e),
+                            },
+                        );
+                    }
+                    err_text_response(id_str, &e)
+                }
             },
-            None => err_text_response(
-                id_str,
-                &format!("Upstream server '{}' is not connected.", server),
-            ),
+            None => {
+                let msg = format!("Upstream server '{}' is not connected.", server);
+                if let Some(log_path) = &self.audit_log {
+                    append_audit_event(
+                        log_path,
+                        &AuditEvent {
+                            event: "call",
+                            server,
+                            tool,
+                            duration_ms: t0.elapsed().as_millis(),
+                            bytes_out: 0,
+                            truncated: false,
+                            error: Some(&msg),
+                        },
+                    );
+                }
+                err_text_response(id_str, &msg)
+            }
         }
     }
 }
@@ -386,6 +470,7 @@ mod tests {
             stats: SessionStats::default(),
             passthrough: BTreeMap::new(),
             max_response_bytes: DEFAULT_MAX_RESPONSE_BYTES,
+            audit_log: None,
             clients: BTreeMap::new(),
         };
         let list_raw = p
@@ -438,6 +523,7 @@ mod tests {
             stats: SessionStats::default(),
             passthrough,
             max_response_bytes: DEFAULT_MAX_RESPONSE_BYTES,
+            audit_log: None,
             clients: BTreeMap::new(),
         };
 

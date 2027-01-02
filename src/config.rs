@@ -1,6 +1,7 @@
 //! Configuration loader for `mcpdiet.json` (compatible with standard `mcpServers` format).
 
 use crate::json::{parse_json, JsonValue};
+use crate::matcher::matches_any_glob;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::Path;
@@ -25,13 +26,13 @@ pub struct UpstreamConfig {
 }
 
 impl UpstreamConfig {
-    /// Returns `true` if `tool_name` is permitted by `allow_tools` and `deny_tools`.
+    /// Returns `true` if `tool_name` is permitted by `allow_tools` and `deny_tools` (supports `*`/`?` globs).
     pub fn is_tool_allowed(&self, tool_name: &str) -> bool {
-        if self.deny_tools.iter().any(|d| d == tool_name) {
+        if matches_any_glob(&self.deny_tools, tool_name) {
             return false;
         }
         if !self.allow_tools.is_empty() {
-            return self.allow_tools.iter().any(|a| a == tool_name);
+            return matches_any_glob(&self.allow_tools, tool_name);
         }
         true
     }
@@ -46,6 +47,8 @@ pub struct DietConfig {
     pub servers: Vec<UpstreamConfig>,
     /// Maximum bytes returned from a single `tools/call` before truncation.
     pub max_response_bytes: usize,
+    /// Optional path to append structured JSONL audit events on every tool call.
+    pub audit_log: Option<String>,
 }
 
 impl Default for DietConfig {
@@ -53,6 +56,7 @@ impl Default for DietConfig {
         Self {
             servers: Vec::new(),
             max_response_bytes: DEFAULT_MAX_RESPONSE_BYTES,
+            audit_log: None,
         }
     }
 }
@@ -139,9 +143,16 @@ impl DietConfig {
             .and_then(JsonValue::as_usize)
             .map(|n| n.clamp(1024, 4 * 1024 * 1024))
             .unwrap_or(DEFAULT_MAX_RESPONSE_BYTES);
+        let audit_log = root
+            .get("audit_log")
+            .and_then(JsonValue::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(String::from);
         Ok(Self {
             servers,
             max_response_bytes,
+            audit_log,
         })
     }
 

@@ -123,45 +123,13 @@ impl ToolIndex {
         }
     }
 
-    /// Keyword search returning top `limit` matching tools ranked by relevance.
+    /// Keyword search returning top `limit` matching tools ranked by relevance (globs, synonyms, typo-tolerant).
     pub fn search(&self, query: &str, limit: usize) -> Vec<&IndexedTool> {
-        let tokens: Vec<String> = query
-            .to_ascii_lowercase()
-            .split(|c: char| !c.is_alphanumeric() && c != '_' && c != '-')
-            .filter(|s| !s.is_empty())
-            .map(String::from)
-            .collect();
-
         let mut scored: Vec<(i32, &IndexedTool)> = self
             .tools
             .iter()
             .filter_map(|t| {
-                if tokens.is_empty() {
-                    return Some((1, t));
-                }
-                let name_l = t.name.to_ascii_lowercase();
-                let srv_l = t.server.to_ascii_lowercase();
-                let qual_l = t.qualified_name().to_ascii_lowercase();
-                let desc_l = t.description.to_ascii_lowercase();
-                let mut score = 0i32;
-                if qual_l == query.trim().to_ascii_lowercase() {
-                    score += 50;
-                }
-                for tok in &tokens {
-                    if name_l == *tok {
-                        score += 20;
-                    } else if name_l.starts_with(tok) {
-                        score += 15;
-                    } else if name_l.contains(tok) {
-                        score += 10;
-                    }
-                    if srv_l.contains(tok) {
-                        score += 6;
-                    }
-                    if desc_l.contains(tok) {
-                        score += 3;
-                    }
-                }
+                let score = crate::matcher::score_tool(query, &t.server, &t.name, &t.description);
                 if score > 0 {
                     Some((score, t))
                 } else {

@@ -1,10 +1,13 @@
 //! MCPDiet CLI — Put every MCP server on a Turn-1 token diet.
 
+mod audit;
 mod config;
 mod http;
 mod index;
 mod json;
+mod matcher;
 mod proxy;
+mod tui;
 mod upstream;
 
 use config::DietConfig;
@@ -37,6 +40,9 @@ fn main() -> ExitCode {
         "import" => cmd_import(&args[1..]),
         "bench" => cmd_bench(&args[1..]),
         "doctor" => cmd_doctor(&args[1..]),
+        "ui" => cmd_ui(&args[1..]),
+        "export-client" => cmd_export_client(&args[1..]),
+        "completions" => cmd_completions(&args[1..]),
         "proxy" => cmd_proxy(&args[1..]),
         other => {
             eprintln!("Unknown command '{}'. Run `mcpdiet help` for usage.", other);
@@ -53,7 +59,10 @@ USAGE:\n\
     mcpdiet import <existing.json> [--out file]  Convert existing MCP config into mcpdiet.json\n\
     mcpdiet bench <config.json> [--json]         Measure exact Turn-1 token savings per server\n\
     mcpdiet doctor <config.json>                 Health-check every stdio/HTTP upstream server\n\
-    mcpdiet proxy <config.json>    Run stdio JSON-RPC 2.0 MCP proxy (3 meta-tools only)\n\
+    mcpdiet ui <config.json> [--port 4040]       Launch local web dashboard (127.0.0.1)\n\
+    mcpdiet export-client <client> [config.json] Print config snippet (claude|cursor|vscode|cline|antigravity|windsurf|zed)\n\
+    mcpdiet completions <shell>                  Print completions (bash|zsh|fish|powershell)\n\
+    mcpdiet proxy <config.json>                  Run stdio JSON-RPC 2.0 MCP proxy\n\
     mcpdiet version                Print version\n",
         VERSION
     );
@@ -332,6 +341,72 @@ fn cmd_doctor(args: &[String]) -> ExitCode {
         ExitCode::from(1)
     } else {
         ExitCode::SUCCESS
+    }
+}
+
+fn cmd_ui(args: &[String]) -> ExitCode {
+    let path = args
+        .first()
+        .filter(|s| !s.starts_with("--"))
+        .map(String::as_str)
+        .unwrap_or("mcpdiet.json");
+    let port: u16 = args
+        .windows(2)
+        .find(|w| w[0] == "--port")
+        .and_then(|w| w[1].parse().ok())
+        .unwrap_or(0);
+    let cfg = match DietConfig::load(Path::new(path)) {
+        Ok(c) => c,
+        Err(e) => {
+            eprintln!("{}", e);
+            return ExitCode::from(1);
+        }
+    };
+    let proxy = DietProxy::start(&cfg);
+    if let Err(e) = tui::serve_dashboard(&proxy, port) {
+        eprintln!("{}", e);
+        return ExitCode::from(1);
+    }
+    ExitCode::SUCCESS
+}
+
+fn cmd_export_client(args: &[String]) -> ExitCode {
+    let Some(client) = args.first() else {
+        eprintln!(
+            "Usage: mcpdiet export-client <claude|cursor|vscode|cline|antigravity|windsurf|zed> [mcpdiet.json]"
+        );
+        return ExitCode::from(2);
+    };
+    let cfg_path = args.get(1).map(String::as_str).unwrap_or("mcpdiet.json");
+    let bin_path = env::current_exe()
+        .map(|p| p.display().to_string())
+        .unwrap_or_else(|_| "mcpdiet".to_string());
+    match audit::export_client_config(client, &bin_path, cfg_path) {
+        Ok(snippet) => {
+            println!("{}", snippet);
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("{}", e);
+            ExitCode::from(2)
+        }
+    }
+}
+
+fn cmd_completions(args: &[String]) -> ExitCode {
+    let Some(shell) = args.first() else {
+        eprintln!("Usage: mcpdiet completions <bash|zsh|fish|powershell>");
+        return ExitCode::from(2);
+    };
+    match audit::generate_completions(shell) {
+        Ok(script) => {
+            print!("{}", script);
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("{}", e);
+            ExitCode::from(2)
+        }
     }
 }
 
