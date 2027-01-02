@@ -25,6 +25,8 @@ pub struct SessionStats {
 pub struct DietProxy {
     pub index: ToolIndex,
     pub stats: SessionStats,
+    /// Exposed top-level tool name -> `(server, upstream_tool)` for hot-path pass-through tools.
+    pub passthrough: BTreeMap<String, (String, String)>,
     clients: BTreeMap<String, UpstreamClient>,
 }
 
@@ -32,6 +34,7 @@ impl DietProxy {
     /// Connect to all configured upstream servers, index their tools, and return the ready proxy.
     pub fn start(cfg: &DietConfig) -> Self {
         let mut index = ToolIndex::default();
+        let mut passthrough = BTreeMap::new();
         let mut clients = BTreeMap::new();
         for server in &cfg.servers {
             match UpstreamClient::connect(server.clone()) {
@@ -42,6 +45,21 @@ impl DietProxy {
                             index.tools.retain(|t| {
                                 t.server != server.name || server.is_tool_allowed(&t.name)
                             });
+                            for pt in &server.passthrough_tools {
+                                if server.is_tool_allowed(pt)
+                                    && index.get_tool(&server.name, pt).is_some()
+                                {
+                                    // Avoid colliding with another server's passthrough tool or meta-tools.
+                                    let exposed = if passthrough.contains_key(pt)
+                                        || pt.starts_with("mcpdiet_")
+                                    {
+                                        format!("{}::{}", server.name, pt)
+                                    } else {
+                                        pt.clone()
+                                    };
+                                    passthrough.insert(exposed, (server.name.clone(), pt.clone()));
+                                }
+                            }
                         }
                         Err(e) => eprintln!("[mcpdiet] warn: {}: {}", server.name, e),
                     }
@@ -53,6 +71,7 @@ impl DietProxy {
         Self {
             index,
             stats: SessionStats::default(),
+            passthrough,
             clients,
         }
     }
@@ -114,7 +133,8 @@ impl DietProxy {
             )),
             "tools/list" => Some(format!(
                 "{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{}}}",
-                id_str, META_TOOLS_JSON
+                id_str,
+                self.build_tools_list_json()
             )),
             "tools/call" => Some(self.handle_tool_call(&id_str, req.get("params"))),
             _ => Some(format!(
@@ -122,6 +142,35 @@ impl DietProxy {
                 id_str,
                 json_escape(method)
             )),
+        }
+    }
+
+    fn build_tools_list_json(&self) -> String {
+        if self.passthrough.is_empty() {
+            return META_TOOLS_JSON.to_string();
+        }
+        let mut extra = Vec::new();
+        for (exposed, (server, tool)) in &self.passthrough {
+            if let Some(t) = self.index.get_tool(server, tool) {
+                let ann = t
+                    .annotations_json
+                    .as_deref()
+                    .map(|a| format!(",\"annotations\":{}", a))
+                    .unwrap_or_default();
+                extra.push(format!(
+                    "{{\"name\":\"{}\",\"description\":\"{}\",\"inputSchema\":{}{}}}",
+                    json_escape(exposed),
+                    json_escape(&t.description),
+                    t.input_schema_json,
+                    ann
+                ));
+            }
+        }
+        if extra.is_empty() {
+            META_TOOLS_JSON.to_string()
+        } else {
+            let prefix = META_TOOLS_JSON.trim_end_matches("]}");
+            format!("{},{}]}}", prefix, extra.join(","))
         }
     }
 
@@ -172,13 +221,20 @@ impl DietProxy {
                     .unwrap_or("");
                 let (server, tool) = split_qualified(raw_server, raw_tool);
                 match self.index.get_tool(server, tool) {
-                    Some(t) => ok_text_response(
-                        id_str,
-                        &format!(
-                            "{}::{}\n{}\ninputSchema: {}",
-                            t.server, t.name, t.description, t.input_schema_json
-                        ),
-                    ),
+                    Some(t) => {
+                        let ann = t
+                            .annotations_json
+                            .as_deref()
+                            .map(|a| format!("\nannotations: {}", a))
+                            .unwrap_or_default();
+                        ok_text_response(
+                            id_str,
+                            &format!(
+                                "{}::{}\n{}\ninputSchema: {}{}",
+                                t.server, t.name, t.description, t.input_schema_json, ann
+                            ),
+                        )
+                    }
                     None => err_text_response(
                         id_str,
                         &format!(
@@ -189,7 +245,6 @@ impl DietProxy {
                 }
             }
             "mcpdiet_call" => {
-                self.stats.calls_forwarded += 1;
                 let raw_server = args
                     .and_then(|a| a.get("server"))
                     .and_then(JsonValue::as_str)
@@ -199,57 +254,70 @@ impl DietProxy {
                     .and_then(JsonValue::as_str)
                     .unwrap_or("");
                 let (server, tool) = split_qualified(raw_server, raw_tool);
-                if self.index.get_tool(server, tool).is_none() {
-                    return err_text_response(
-                        id_str,
-                        &format!(
-                            "Tool '{}::{}' is not indexed or blocked by allow_tools/deny_tools policy.",
-                            server, tool
-                        ),
-                    );
-                }
                 let tool_args = args
                     .and_then(|a| a.get("arguments"))
                     .map(JsonValue::to_json)
                     .unwrap_or_else(|| "{}".to_string());
-                match self.clients.get_mut(server) {
-                    Some(client) => match client.call_tool(tool, &tool_args) {
-                        Ok(res) => {
-                            let serialized = res.to_json();
-                            if serialized.len() > MAX_RESPONSE_BYTES {
-                                self.stats.truncations += 1;
-                                self.stats.bytes_truncated += serialized.len() - MAX_RESPONSE_BYTES;
-                                let preview: String =
-                                    serialized.chars().take(MAX_RESPONSE_BYTES).collect();
-                                ok_text_response(
-                                    id_str,
-                                    &format!(
-                                        "{}\n[mcpdiet truncated response from {} bytes to protect context window]",
-                                        preview,
-                                        serialized.len()
-                                    ),
-                                )
-                            } else {
-                                format!(
-                                    "{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{}}}",
-                                    id_str, serialized
-                                )
-                            }
-                        }
-                        Err(e) => err_text_response(id_str, &e),
-                    },
-                    None => err_text_response(
+                self.forward_call(id_str, server, tool, &tool_args)
+            }
+            other => {
+                if let Some((server, tool)) = self.passthrough.get(other).cloned() {
+                    let tool_args = args
+                        .map(JsonValue::to_json)
+                        .unwrap_or_else(|| "{}".to_string());
+                    self.forward_call(id_str, &server, &tool, &tool_args)
+                } else {
+                    err_text_response(
                         id_str,
-                        &format!("Upstream server '{}' is not connected.", server),
-                    ),
+                        &format!(
+                            "Unknown meta-tool '{}'. Use mcpdiet_search, mcpdiet_schema, or mcpdiet_call.",
+                            other
+                        ),
+                    )
                 }
             }
-            _ => err_text_response(
+        }
+    }
+
+    fn forward_call(&mut self, id_str: &str, server: &str, tool: &str, tool_args: &str) -> String {
+        self.stats.calls_forwarded += 1;
+        if self.index.get_tool(server, tool).is_none() {
+            return err_text_response(
                 id_str,
                 &format!(
-                    "Unknown meta-tool '{}'. Use mcpdiet_search, mcpdiet_schema, or mcpdiet_call.",
-                    name
+                    "Tool '{}::{}' is not indexed or blocked by allow_tools/deny_tools policy.",
+                    server, tool
                 ),
+            );
+        }
+        match self.clients.get_mut(server) {
+            Some(client) => match client.call_tool(tool, tool_args) {
+                Ok(res) => {
+                    let serialized = res.to_json();
+                    if serialized.len() > MAX_RESPONSE_BYTES {
+                        self.stats.truncations += 1;
+                        self.stats.bytes_truncated += serialized.len() - MAX_RESPONSE_BYTES;
+                        let preview: String = serialized.chars().take(MAX_RESPONSE_BYTES).collect();
+                        ok_text_response(
+                            id_str,
+                            &format!(
+                                "{}\n[mcpdiet truncated response from {} bytes to protect context window]",
+                                preview,
+                                serialized.len()
+                            ),
+                        )
+                    } else {
+                        format!(
+                            "{{\"jsonrpc\":\"2.0\",\"id\":{},\"result\":{}}}",
+                            id_str, serialized
+                        )
+                    }
+                }
+                Err(e) => err_text_response(id_str, &e),
+            },
+            None => err_text_response(
+                id_str,
+                &format!("Upstream server '{}' is not connected.", server),
             ),
         }
     }
@@ -292,6 +360,7 @@ mod tests {
         let mut p = DietProxy {
             index: ToolIndex::default(),
             stats: SessionStats::default(),
+            passthrough: BTreeMap::new(),
             clients: BTreeMap::new(),
         };
         let list_raw = p
@@ -323,5 +392,54 @@ mod tests {
             split_qualified("prism", "prism_scan"),
             ("prism", "prism_scan")
         );
+    }
+
+    #[test]
+    fn surfaces_destructive_annotations_and_passthrough_tools() {
+        let mut index = ToolIndex::default();
+        let list = parse_json(
+            r#"{"tools":[{"name":"delete_repo","description":"Delete a repository","inputSchema":{"type":"object"},"annotations":{"destructiveHint":true,"readOnlyHint":false}}]}"#,
+        )
+        .unwrap();
+        index.ingest_tools_list("gh", &list);
+
+        let mut passthrough = BTreeMap::new();
+        passthrough.insert(
+            "delete_repo".to_string(),
+            ("gh".to_string(), "delete_repo".to_string()),
+        );
+        let mut p = DietProxy {
+            index,
+            stats: SessionStats::default(),
+            passthrough,
+            clients: BTreeMap::new(),
+        };
+
+        // Top-level tools/list exposes the 3 meta-tools plus the passthrough tool with its annotations.
+        let list_raw = p
+            .handle_line(r#"{"jsonrpc":"2.0","id":"1","method":"tools/list"}"#)
+            .unwrap();
+        let list_json = parse_json(&list_raw).unwrap();
+        let tools = list_json
+            .get("result")
+            .and_then(|r| r.get("tools"))
+            .and_then(JsonValue::as_arr)
+            .unwrap();
+        assert_eq!(tools.len(), 4);
+        assert!(list_raw.contains(r#""name":"delete_repo""#));
+        assert!(list_raw.contains(r#""destructiveHint":true"#));
+
+        // Search surfaces [destructive] tag.
+        let search_raw = p
+            .handle_line(r#"{"jsonrpc":"2.0","id":"2","method":"tools/call","params":{"name":"mcpdiet_search","arguments":{"query":"delete"}}}"#)
+            .unwrap();
+        assert!(search_raw.contains("[destructive]"));
+
+        // Schema surfaces full annotations.
+        let schema_raw = p
+            .handle_line(r#"{"jsonrpc":"2.0","id":"3","method":"tools/call","params":{"name":"mcpdiet_schema","arguments":{"server":"gh","tool":"delete_repo"}}}"#)
+            .unwrap();
+        assert!(schema_raw.contains("annotations:"));
+        assert!(schema_raw.contains("destructiveHint"));
     }
 }

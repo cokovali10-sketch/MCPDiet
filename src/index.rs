@@ -10,6 +10,8 @@ pub struct IndexedTool {
     pub description: String,
     pub raw_tool_json: String,
     pub input_schema_json: String,
+    pub annotations_json: Option<String>,
+    pub destructive_hint: bool,
 }
 
 impl IndexedTool {
@@ -26,10 +28,15 @@ impl IndexedTool {
         } else {
             desc.to_string()
         };
-        if short.is_empty() {
-            self.qualified_name()
+        let warn = if self.destructive_hint {
+            " [destructive]"
         } else {
-            format!("{} — {}", self.qualified_name(), short)
+            ""
+        };
+        if short.is_empty() {
+            format!("{}{}", self.qualified_name(), warn)
+        } else {
+            format!("{}{} — {}", self.qualified_name(), warn, short)
         }
     }
 }
@@ -81,12 +88,20 @@ impl ToolIndex {
                 .get("inputSchema")
                 .map(JsonValue::to_json)
                 .unwrap_or_else(|| "{\"type\":\"object\"}".to_string());
+            let annotations = item.get("annotations");
+            let annotations_json = annotations.map(JsonValue::to_json);
+            let destructive_hint = annotations
+                .and_then(|a| a.get("destructiveHint"))
+                .and_then(JsonValue::as_bool)
+                .unwrap_or(false);
             self.tools.push(IndexedTool {
                 server: server.to_string(),
                 name: name.to_string(),
                 description,
                 raw_tool_json: item.to_json(),
                 input_schema_json,
+                annotations_json,
+                destructive_hint,
             });
         }
     }

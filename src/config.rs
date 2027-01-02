@@ -16,6 +16,8 @@ pub struct UpstreamConfig {
     pub allow_tools: Vec<String>,
     /// Optional blacklist of tool names hidden and blocked from invocation on this server.
     pub deny_tools: Vec<String>,
+    /// Optional hot-path tools exposed directly at top-level `tools/list` with original `annotations`.
+    pub passthrough_tools: Vec<String>,
 }
 
 impl UpstreamConfig {
@@ -80,6 +82,7 @@ impl DietConfig {
                 .unwrap_or_default();
             let allow_tools = parse_string_list(val, "allow_tools");
             let deny_tools = parse_string_list(val, "deny_tools");
+            let passthrough_tools = parse_string_list(val, "passthrough_tools");
             servers.push(UpstreamConfig {
                 name: name.clone(),
                 command: cmd,
@@ -87,6 +90,7 @@ impl DietConfig {
                 env,
                 allow_tools,
                 deny_tools,
+                passthrough_tools,
             });
         }
         Ok(Self { servers })

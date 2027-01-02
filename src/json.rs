@@ -46,6 +46,13 @@ impl JsonValue {
         }
     }
 
+    pub fn as_bool(&self) -> Option<bool> {
+        match self {
+            JsonValue::Bool(b) => Some(*b),
+            _ => None,
+        }
+    }
+
     /// Serialize to compact RFC 8259 JSON text.
     pub fn to_json(&self) -> String {
         let mut out = String::new();
