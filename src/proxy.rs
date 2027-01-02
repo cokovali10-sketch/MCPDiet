@@ -11,9 +11,20 @@ use std::io::{BufRead, Write};
 /// The entire upfront schema sent to the AI agent (~260 tokens total instead of 30,000+!).
 pub const META_TOOLS_JSON: &str = r#"{"tools":[{"name":"mcpdiet_search","description":"Search all connected MCP servers' tools by keyword. Returns compact server::tool lines.","inputSchema":{"type":"object","properties":{"query":{"type":"string"},"limit":{"type":"integer"}},"required":["query"]}},{"name":"mcpdiet_schema","description":"Fetch full inputSchema for one tool before calling it.","inputSchema":{"type":"object","properties":{"server":{"type":"string"},"tool":{"type":"string"}},"required":["server","tool"]}},{"name":"mcpdiet_call","description":"Invoke a tool on a connected MCP server.","inputSchema":{"type":"object","properties":{"server":{"type":"string"},"tool":{"type":"string"},"arguments":{"type":"object"}},"required":["server","tool"]}}]}"#;
 
+/// Runtime proxy session counters emitted to stderr on shutdown.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct SessionStats {
+    pub searches: usize,
+    pub schema_fetches: usize,
+    pub calls_forwarded: usize,
+    pub truncations: usize,
+    pub bytes_truncated: usize,
+}
+
 /// Live MCPDiet proxy state.
 pub struct DietProxy {
     pub index: ToolIndex,
+    pub stats: SessionStats,
     clients: BTreeMap<String, UpstreamClient>,
 }
 
@@ -34,7 +45,11 @@ impl DietProxy {
                 Err(e) => eprintln!("[mcpdiet] warn: {}", e),
             }
         }
-        Self { index, clients }
+        Self {
+            index,
+            stats: SessionStats::default(),
+            clients,
+        }
     }
 
     /// Run the blocking stdio JSON-RPC 2.0 event loop (stdout = protocol only, stderr = logs).
@@ -54,6 +69,14 @@ impl DietProxy {
                 let _ = out.flush();
             }
         }
+        eprintln!(
+            "[mcpdiet] session stats: searches={} schemas={} calls={} truncations={} bytes_truncated={}",
+            self.stats.searches,
+            self.stats.schema_fetches,
+            self.stats.calls_forwarded,
+            self.stats.truncations,
+            self.stats.bytes_truncated
+        );
     }
 
     /// Handle a single JSON-RPC 2.0 line and return an optional response line.
@@ -106,6 +129,7 @@ impl DietProxy {
 
         match name {
             "mcpdiet_search" => {
+                self.stats.searches += 1;
                 let query = args
                     .and_then(|a| a.get("query"))
                     .and_then(JsonValue::as_str)
@@ -132,6 +156,7 @@ impl DietProxy {
                 ok_text_response(id_str, &text)
             }
             "mcpdiet_schema" => {
+                self.stats.schema_fetches += 1;
                 let raw_server = args
                     .and_then(|a| a.get("server"))
                     .and_then(JsonValue::as_str)
@@ -159,6 +184,7 @@ impl DietProxy {
                 }
             }
             "mcpdiet_call" => {
+                self.stats.calls_forwarded += 1;
                 let raw_server = args
                     .and_then(|a| a.get("server"))
                     .and_then(JsonValue::as_str)
@@ -177,6 +203,8 @@ impl DietProxy {
                         Ok(res) => {
                             let serialized = res.to_json();
                             if serialized.len() > MAX_RESPONSE_BYTES {
+                                self.stats.truncations += 1;
+                                self.stats.bytes_truncated += serialized.len() - MAX_RESPONSE_BYTES;
                                 let preview: String =
                                     serialized.chars().take(MAX_RESPONSE_BYTES).collect();
                                 ok_text_response(
@@ -249,6 +277,7 @@ mod tests {
     fn exposes_only_three_meta_tools_and_handles_search_and_parse_error() {
         let mut p = DietProxy {
             index: ToolIndex::default(),
+            stats: SessionStats::default(),
             clients: BTreeMap::new(),
         };
         let list_raw = p

@@ -34,6 +34,15 @@ impl IndexedTool {
     }
 }
 
+/// Per-server Turn-1 schema breakdown showing which MCP server consumes the most context.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServerBreakdown {
+    pub server: String,
+    pub tool_count: usize,
+    pub schema_bytes: usize,
+    pub est_tokens: usize,
+}
+
 /// Token savings report comparing full upfront MCP schemas vs MCPDiet's 3 meta-tools.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TokenStats {
@@ -100,11 +109,17 @@ impl ToolIndex {
                 }
                 let name_l = t.name.to_ascii_lowercase();
                 let srv_l = t.server.to_ascii_lowercase();
+                let qual_l = t.qualified_name().to_ascii_lowercase();
                 let desc_l = t.description.to_ascii_lowercase();
                 let mut score = 0i32;
+                if qual_l == query.trim().to_ascii_lowercase() {
+                    score += 50;
+                }
                 for tok in &tokens {
                     if name_l == *tok {
                         score += 20;
+                    } else if name_l.starts_with(tok) {
+                        score += 15;
                     } else if name_l.contains(tok) {
                         score += 10;
                     }
@@ -140,6 +155,28 @@ impl ToolIndex {
         self.tools
             .iter()
             .find(|t| t.server == server && t.name == name)
+    }
+
+    /// Compute per-server schema byte/token breakdown sorted largest-first.
+    pub fn per_server_breakdown(&self) -> Vec<ServerBreakdown> {
+        let mut map: std::collections::BTreeMap<&str, (usize, usize)> =
+            std::collections::BTreeMap::new();
+        for t in &self.tools {
+            let entry = map.entry(t.server.as_str()).or_insert((0, 0));
+            entry.0 += 1;
+            entry.1 += t.raw_tool_json.len() + 1;
+        }
+        let mut out: Vec<ServerBreakdown> = map
+            .into_iter()
+            .map(|(server, (tool_count, schema_bytes))| ServerBreakdown {
+                server: server.to_string(),
+                tool_count,
+                schema_bytes,
+                est_tokens: schema_bytes.div_ceil(4),
+            })
+            .collect();
+        out.sort_by_key(|a| std::cmp::Reverse(a.schema_bytes));
+        out
     }
 
     /// Compute exact byte & estimated token savings (`bytes / 4`) against `diet_tools_json`.
@@ -194,5 +231,13 @@ mod tests {
             "savings={:.1}%",
             stats.savings_pct
         );
+
+        let bd = idx.per_server_breakdown();
+        assert_eq!(bd.len(), 1);
+        assert_eq!(bd[0].server, "demo");
+        assert_eq!(bd[0].tool_count, 40);
+
+        let exact = idx.search("demo::tool_7", 5);
+        assert_eq!(exact[0].name, "tool_7");
     }
 }

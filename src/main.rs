@@ -48,7 +48,7 @@ fn print_help() {
 USAGE:\n\
     mcpdiet init [mcpdiet.json]                  Create starter mcpdiet.json configuration\n\
     mcpdiet import <existing.json> [--out file]  Convert existing MCP config into mcpdiet.json\n\
-    mcpdiet bench <config.json>                  Measure exact Turn-1 token savings\n\
+    mcpdiet bench <config.json> [--json]         Measure exact Turn-1 token savings per server\n\
     mcpdiet proxy <config.json>    Run stdio JSON-RPC 2.0 MCP proxy (3 meta-tools only)\n\
     mcpdiet version                Print version\n",
         VERSION
@@ -140,7 +140,12 @@ fn cmd_import(args: &[String]) -> ExitCode {
 }
 
 fn cmd_bench(args: &[String]) -> ExitCode {
-    let path = args.first().map(String::as_str).unwrap_or("mcpdiet.json");
+    let as_json = args.iter().any(|a| a == "--json");
+    let path = args
+        .first()
+        .filter(|s| !s.starts_with("--"))
+        .map(String::as_str)
+        .unwrap_or("mcpdiet.json");
     let cfg = match DietConfig::load(Path::new(path)) {
         Ok(c) => c,
         Err(e) => {
@@ -150,20 +155,57 @@ fn cmd_bench(args: &[String]) -> ExitCode {
     };
     let proxy = DietProxy::start(&cfg);
     let stats = proxy.index.compute_savings(META_TOOLS_JSON);
-    println!("MCPDiet Benchmark | config={}", path);
-    println!("  Upstream tools indexed : {}", stats.tool_count);
-    println!(
-        "  Raw schema payload     : {} bytes (~{} tokens)",
-        stats.raw_schema_bytes, stats.raw_est_tokens
-    );
-    println!(
-        "  MCPDiet meta-tools (3) : {} bytes (~{} tokens)",
-        stats.diet_schema_bytes, stats.diet_est_tokens
-    );
-    println!(
-        "  Turn-1 savings         : ~{} tokens ({:.1}%)",
-        stats.saved_tokens, stats.savings_pct
-    );
+    let breakdown = proxy.index.per_server_breakdown();
+    if as_json {
+        let srv_json: Vec<String> = breakdown
+            .iter()
+            .map(|b| {
+                format!(
+                    "{{\"server\":\"{}\",\"tools\":{},\"schema_bytes\":{},\"est_tokens\":{}}}",
+                    json::json_escape(&b.server),
+                    b.tool_count,
+                    b.schema_bytes,
+                    b.est_tokens
+                )
+            })
+            .collect();
+        println!(
+            "{{\"config\":\"{}\",\"tools\":{},\"raw_schema_bytes\":{},\"diet_schema_bytes\":{},\"raw_est_tokens\":{},\"diet_est_tokens\":{},\"saved_tokens\":{},\"savings_pct\":{:.1},\"servers\":[{}]}}",
+            json::json_escape(path),
+            stats.tool_count,
+            stats.raw_schema_bytes,
+            stats.diet_schema_bytes,
+            stats.raw_est_tokens,
+            stats.diet_est_tokens,
+            stats.saved_tokens,
+            stats.savings_pct,
+            srv_json.join(",")
+        );
+    } else {
+        println!("MCPDiet Benchmark | config={}", path);
+        println!("  Upstream tools indexed : {}", stats.tool_count);
+        println!(
+            "  Raw schema payload     : {} bytes (~{} tokens)",
+            stats.raw_schema_bytes, stats.raw_est_tokens
+        );
+        println!(
+            "  MCPDiet meta-tools (3) : {} bytes (~{} tokens)",
+            stats.diet_schema_bytes, stats.diet_est_tokens
+        );
+        println!(
+            "  Turn-1 savings         : ~{} tokens ({:.1}%)",
+            stats.saved_tokens, stats.savings_pct
+        );
+        if !breakdown.is_empty() {
+            println!("  Per-server breakdown   :");
+            for b in &breakdown {
+                println!(
+                    "    - {:<18} {:>3} tools | {:>6} B (~{} tok)",
+                    b.server, b.tool_count, b.schema_bytes, b.est_tokens
+                );
+            }
+        }
+    }
     ExitCode::SUCCESS
 }
 
